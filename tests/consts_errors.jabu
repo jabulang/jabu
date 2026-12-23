@@ -1,0 +1,5 @@
+import "modules/consts_lib"
+
+fn main() {
+    print(consts_lib.PRETO)
+}

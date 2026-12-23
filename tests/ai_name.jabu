@@ -1,6 +1,0 @@
-fn double(x: int): int ! str = ai "doubles {x}"
-
-fn main() {
-    let ai = 1
-    print(ai)
-}

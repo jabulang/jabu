@@ -1,0 +1,21 @@
+struct Conta {
+    saldo: int
+}
+
+fn get(path: str, timeout: int = 30, metodo: "get" | "post" = "get", tags: [str] = []): str {
+    return "{metodo} {path} {timeout}s {tags.length} tags"
+}
+
+fn deposita(conta: Conta, valor: int = 10): Conta {
+    return Conta { saldo: conta.saldo + valor }
+}
+
+fn main() {
+    print(get("/"))
+    print(get("/a", 5))
+    print(get("/b", metodo: "post"))
+    print(get("/c", tags: ["x", "y"], timeout: 1))
+    let c = Conta { saldo: 1 }
+    print(c.deposita().saldo)
+    print(c.deposita(valor: 5).saldo)
+}

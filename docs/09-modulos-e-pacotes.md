@@ -124,6 +124,18 @@ Se faltar a função em algum arquivo, ou se um arquivo devolver um tipo diferen
 
 A pasta é lida quando a Jabu compila, e não com o programa rodando, porque a Jabu é compilada. Como o `jabu run` compila toda vez, pra você dá no mesmo: criou o arquivo, rodou, ele já entrou.
 
+## Pastas do projeto: `@/`
+
+Um caminho que começa com `@/` parte da pasta do projeto, a que tem o `jabu.json`, e não do arquivo que importa. Isso deixa um pacote instalado em `jabu_modules` ler as pastas de quem instalou:
+
+```
+import "@/commands/"
+```
+
+Assim dá pra fazer uma lib de bot que acha os comandos sozinha. Quem usa só cria `commands/ping.jabu` com um `pub fn command()`, e a lib, no `start`, percorre `commands.command()`. Ninguém precisa escrever handler nem registrar comando por comando.
+
+A pasta é escolhida por quem escreve a lib, porque é lida na compilação. Se ela não existir no projeto, o erro diz qual pasta criar. Os arquivos da pasta podem importar a própria lib pra usar os tipos dela.
+
 ## A biblioteca padrão
 
 Os módulos que começam com `jabu/` já vêm na Jabu, sem instalar nada:

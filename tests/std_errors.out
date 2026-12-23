@@ -1,1 +1,1 @@
-tests/std_errors.jabu:1: error: there is no std/nothing (the standard library has fs, time, env, http, json, ws, term, crypto, image and ai)
+tests/std_errors.jabu:1: error: there is no std/nothing (the standard library has fs, time, env, http, json, ws, term, crypto and image)

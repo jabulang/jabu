@@ -1,0 +1,1 @@
+tests/consts_change.jabu:4: error: 'X' is a const and can't change: use a 'var' inside the function

@@ -64,6 +64,15 @@ static void print_expr(const Expr *expr) {
             print_expr(expr->left);
             printf("?");
             break;
+        case EXPR_IF:
+            printf("(if ");
+            print_expr(expr->left);
+            printf(" ");
+            print_expr(expr->args[0]);
+            printf(" ");
+            print_expr(expr->args[1]);
+            printf(")");
+            break;
         case EXPR_IS:
             printf("(");
             print_expr(expr->left);

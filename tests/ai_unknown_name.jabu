@@ -1,5 +1,0 @@
-fn about(x: int): str = ai "about {y}"
-
-fn main() {
-    print(about(1))
-}

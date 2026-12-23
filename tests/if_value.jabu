@@ -1,0 +1,17 @@
+fn tamanho(n: int): str {
+    return if n > 100 { "grande" } else if n > 10 { "médio" } else { "pequeno" }
+}
+
+fn main() {
+    print(tamanho(500))
+    print(tamanho(50))
+    print(tamanho(5))
+    let escuro = true
+    let texto = if escuro { "#ffffff" } else { "#000000" }
+    print(texto)
+    let talvez = if escuro { none } else { 1 }
+    print(talvez ?? 0)
+    let lista = if escuro { [1, 2] } else { [] }
+    print(lista)
+    print("cor: {if escuro { "clara" } else { "escura" }}")
+}

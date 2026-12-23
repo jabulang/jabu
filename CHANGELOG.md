@@ -3,6 +3,24 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.12.2
+
+### Added
+
+- `const` outside the functions: `const LIMIT = 140`, or `pub const WHITE = "#ffffff"` for other files (`colors.WHITE`). A const can't change, and its value can be any expression.
+- `if` as a value: `let color = if dark { "#fff" } else { "#000" }`, with `else if` too. Each side has one value, the `else` is required, and both sides give the same type.
+- `@/` in imports starts from the project's folder (the one with `jabu.json`) instead of the importing file. A package in `jabu_modules` can read the project's folders, like `import "@/commands/"`, so a bot library can find each command file without anyone registering them.
+- Defaults in parameters: `fn get(path: str, timeout: int = 30)`, called as `get("/")` or `get("/", timeout: 5)`. A default is a fixed value, like `30`, `"get"`, `true` or `[]`.
+
+### Removed
+
+- The AI functions (`fn f(): str = ai "..."`) and `jabu/ai`. They came in 1.12.0 and leave before they are used much: a model's answer changes on each call and costs money, which fits a package better than the language. A file that still has one gets an error that says so.
+
+### Fixed
+
+- A file named like a package, as `logger.jabu` with `import logger`, imported itself and gave "unknown function" errors. Now the import goes to the package in `jabu_modules`, and without one the error says the file is importing itself.
+- `http.fetch` no longer passes the headers to `curl` as arguments, where other users of the same machine could see an API key with `ps`. They go in a temporary file that only your user can read, removed after the request. The body and the answer use the same kind of file.
+
 ## 1.12.1
 
 ### Added

@@ -114,11 +114,11 @@ See the list and how to publish yours at [jabulang/packages](https://github.com/
 
 | Feature | Example |
 | --- | --- |
-| Variables | `let name = "Ana"` (fixed) and `var age = 20` (changes) |
-| Types | `int`, `bool`, `str` |
-| Functions | `fn double(x: int): int { return x * 2 }` |
+| Variables | `let name = "Ana"` (fixed), `var age = 20` (changes) and `const LIMIT = 10` (whole file) |
+| Types | `int`, `bool`, `str`, only some values (`"get" \| "post"`), more than one type (`int \| str`) and `any` |
+| Functions | `fn double(x: int): int { return x * 2 }`, defaults (`timeout: int = 30`) and named values (`get("/", timeout: 5)`) |
 | Functions as values | `let f: fn(int): int = double`, `apply(double, 5)`, lists and structs of functions |
-| Conditions | `if`, `else if`, `else` |
+| Conditions | `if`, `else if`, `else`, and `if` as a value: `let color = if dark { "#fff" } else { "#000" }` |
 | Loops | `for i in 1 to 10`, `while`, `break`, `continue` |
 | Structs | `struct User { name: str }` and `User { name: "Ana" }` |
 | Lists | `[1, 2, 3]`, `[int]`, `xs[0]`, `.add()`, `.remove()`, `.has()`, `for x in xs`, `for i, x in xs` |
@@ -135,7 +135,6 @@ See the list and how to publish yours at [jabulang/packages](https://github.com/
 | JSON | `import jabu/json`, `json.parse(text)?`, `json.encode(value)` |
 | Web | `import jabu/http`, a server with routes, and `http.fetch` to call APIs |
 | WebSocket | `import jabu/ws`, `ws.connect("wss://...")`, `ws.send`, `ws.receive` |
-| AI | `fn summary(t: str): str ! str = ai "sums up the text"` |
 | Time and environment | `jabu/time` (`now`, `sleep`, `format`) and `jabu/env` (`get`, `args`) |
 
 ## An API in Jabu

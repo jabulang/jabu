@@ -114,11 +114,11 @@ Veja a lista e como publicar o seu em [jabulang/packages](https://github.com/jab
 
 | Recurso | Exemplo |
 | --- | --- |
-| Variáveis | `let nome = "Ana"` (fixa) e `var idade = 20` (muda) |
-| Tipos | `int`, `bool`, `str` |
-| Funções | `fn dobro(x: int): int { return x * 2 }` |
+| Variáveis | `let nome = "Ana"` (fixa), `var idade = 20` (muda) e `const LIMITE = 10` (no arquivo todo) |
+| Tipos | `int`, `bool`, `str`, só alguns valores (`"get" \| "post"`), mais de um tipo (`int \| str`) e `any` |
+| Funções | `fn dobro(x: int): int { return x * 2 }`, valor padrão (`timeout: int = 30`) e valor com nome (`get("/", timeout: 5)`) |
 | Funções como valor | `let f: fn(int): int = dobro`, `aplicar(dobro, 5)`, listas e structs com funções |
-| Condições | `if`, `else if`, `else` |
+| Condições | `if`, `else if`, `else`, e `if` como valor: `let cor = if escuro { "#fff" } else { "#000" }` |
 | Repetição | `for i in 1 to 10`, `while`, `break`, `continue` |
 | Structs | `struct User { name: str }` e `User { name: "Ana" }` |
 | Listas | `[1, 2, 3]`, `[int]`, `xs[0]`, `.add()`, `.remove()`, `.has()`, `for x in xs`, `for i, x in xs` |

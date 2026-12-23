@@ -1,0 +1,11 @@
+import "@/pasta/eventos/"
+import "@/pasta/tipos"
+
+pub fn nomes(): [str] {
+    let bot = tipos.Bot { nome: "Jabuzinho" }
+    var lista: [str] = []
+    for e in eventos.evento() {
+        lista.add("{e.nome}: {e.rodar(bot)}")
+    }
+    return lista
+}

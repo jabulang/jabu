@@ -1,0 +1,7 @@
+import "modules/le_projeto"
+
+fn main() {
+    for linha in le_projeto.nomes() {
+        print(linha)
+    }
+}

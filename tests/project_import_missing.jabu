@@ -1,0 +1,4 @@
+import "@/nao_existe/"
+
+fn main() {
+}

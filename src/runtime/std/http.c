@@ -9,6 +9,7 @@
 
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -390,6 +391,22 @@ static const char *jabu_read_file(const char *path) {
     return text;
 }
 
+/* Writes a temporary file that only this user can read: headers carry tokens, bodies can carry
+   passwords, and answers can carry both. On Windows the TEMP folder is already the user's own. */
+static void jabu_write_private(const char *path, const char *data, size_t length) {
+#ifdef _WIN32
+    FILE *file = fopen(path, "wb");
+#else
+    remove(path);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    FILE *file = fd >= 0 ? fdopen(fd, "wb") : NULL;
+    if (file == NULL && fd >= 0) close(fd);
+#endif
+    if (file == NULL) return;
+    if (length > 0) fwrite(data, 1, length, file);
+    fclose(file);
+}
+
 /* Gives back "status\nbody". headers has one "Name: value" per line. */
 static const char *jabu_std__http__fetch_raw(const char *method, const char *url, const char *headers, const char *body) {
     jabu_std_ok();
@@ -411,25 +428,21 @@ static const char *jabu_std__http__fetch_raw(const char *method, const char *url
     args[count++] = out_file;
     if (body[0] != '\0') {
         body_file = jabu_temp_path("body");
-        FILE *file = fopen(body_file, "wb");
-        if (file != NULL) {
-            fwrite(body, 1, strlen(body), file);
-            fclose(file);
-        }
+        jabu_write_private(body_file, body, strlen(body));
         args[count++] = "--data-binary";
         args[count++] = jabu_concat("@", body_file);
     }
-    const char *p = headers;
-    while (*p != '\0' && count < 58) {
-        const char *end = strchr(p, '\n');
-        size_t length = end != NULL ? (size_t)(end - p) : strlen(p);
-        if (length > 0) {
-            args[count++] = "-H";
-            args[count++] = jabu_str_part(p, length);
-        }
-        if (end == NULL) break;
-        p = end + 1;
+    /* The headers go in a file (curl -H @file), not in the arguments: other users of the
+       machine can read a program's arguments with ps, and headers carry API keys. */
+    const char *header_file = NULL;
+    if (headers[0] != '\0') {
+        header_file = jabu_temp_path("headers");
+        jabu_write_private(header_file, headers, strlen(headers));
+        args[count++] = "-H";
+        args[count++] = jabu_concat("@", header_file);
     }
+    jabu_write_private(head_file, "", 0);
+    jabu_write_private(out_file, "", 0);
     args[count++] = url;
     args[count] = NULL;
 
@@ -439,6 +452,7 @@ static const char *jabu_std__http__fetch_raw(const char *method, const char *url
     remove(head_file);
     remove(out_file);
     if (body_file != NULL) remove(body_file);
+    if (header_file != NULL) remove(header_file);
     if (status != 0) {
         jabu_std_fail(status < 0 ? "could not run curl" : jabu_concat("could not reach ", url));
         return "";

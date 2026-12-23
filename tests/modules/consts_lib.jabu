@@ -1,0 +1,7 @@
+pub const BRANCO = "#ffffff"
+pub const LIMITE: int = 140
+const PRETO = "#000000"
+
+pub fn texto(claro: bool): str {
+    return if claro { PRETO } else { BRANCO }
+}

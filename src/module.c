@@ -122,18 +122,66 @@ static void tidy_path(char *path) {
     memcpy(path, tidy, length + 1);
 }
 
-/* The path of an import, next to the file that imports it: "src/main.jabu" + "math" is "src/math.jabu". */
-static char *import_path(const Module *from, Token path) {
+/* "@/" in an import is the folder of the project: the one with jabu.json, going up from the file
+   that is being run (or that file's folder, when there is no jabu.json). A package in jabu_modules
+   uses it to read the folders of the project that installed it: import "@/commands/". */
+static char project_root[1024];
+
+static const char *project_folder(void) {
+    if (project_root[0] != '\0') return project_root;
+    char folder[1024];
+    snprintf(folder, sizeof(folder), "%s", module_count > 0 ? modules[0].path : "");
+    char *last = NULL;
+    for (char *p = folder; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') last = p;
+    }
+    if (last != NULL) last[1] = '\0';
+    else folder[0] = '\0';
+    char up[1024] = "";
+    for (int level = 0; level < 16; level++) {
+        char candidate[2048];
+        snprintf(candidate, sizeof(candidate), "%s%sjabu.json", folder, up);
+        if (file_exists(candidate)) {
+            snprintf(project_root, sizeof(project_root), "%s%s", folder, up);
+            return project_root;
+        }
+        /* the top of a git repository is as far as a project goes */
+        snprintf(candidate, sizeof(candidate), "%s%s.git", folder, up);
+        if (folder_exists(candidate) || file_exists(candidate)) break;
+        size_t length = strlen(up);
+        if (length + 4 >= sizeof(up)) break;
+        memcpy(up + length, "../", 4);
+    }
+    snprintf(project_root, sizeof(project_root), "%s", folder);
+    return project_root;
+}
+
+/* The folder an import starts from: the importing file's, or the project's for "@/". */
+static size_t import_base(const Module *from, const char **start, int *length, char *base, size_t size) {
+    if (*length >= 2 && (*start)[0] == '@' && ((*start)[1] == '/' || (*start)[1] == '\\')) {
+        snprintf(base, size, "%s", project_folder());
+        *start += 2;
+        *length -= 2;
+        return strlen(base);
+    }
     size_t folder = 0;
     for (size_t i = 0; from->path[i] != '\0'; i++) {
         if (from->path[i] == '/' || from->path[i] == '\\') folder = i + 1;
     }
+    snprintf(base, size, "%.*s", (int)folder, from->path);
+    return strlen(base);
+}
+
+/* The path of an import, next to the file that imports it: "src/main.jabu" + "math" is "src/math.jabu". */
+static char *import_path(const Module *from, Token path) {
+    char base[1024];
+    size_t folder = import_base(from, &path.start, &path.length, base, sizeof(base));
     int has_extension = path.length > 5 && memcmp(path.start + path.length - 5, ".jabu", 5) == 0;
     size_t length = folder + (size_t)path.length + (has_extension ? 0 : 5);
 
     char *result = malloc(length + 1);
     if (result == NULL) return NULL;
-    memcpy(result, from->path, folder);
+    memcpy(result, base, folder);
     memcpy(result + folder, path.start, (size_t)path.length);
     if (!has_extension) memcpy(result + folder + path.length, ".jabu", 5);
     result[length] = '\0';
@@ -143,13 +191,11 @@ static char *import_path(const Module *from, Token path) {
 
 /* "src/main.jabu" + "./eventos" is "src/eventos". */
 static char *folder_next_to(const Module *from, const char *start, int length) {
-    size_t folder = 0;
-    for (size_t i = 0; from->path[i] != '\0'; i++) {
-        if (from->path[i] == '/' || from->path[i] == '\\') folder = i + 1;
-    }
+    char base[1024];
+    size_t folder = import_base(from, &start, &length, base, sizeof(base));
     char *result = malloc(folder + (size_t)length + 2);
     if (result == NULL) return NULL;
-    memcpy(result, from->path, folder);
+    memcpy(result, base, folder);
     memcpy(result + folder, start, (size_t)length);
     result[folder + (size_t)length] = '\0';
     if (result[0] == '\0') strcpy(result, ".");
@@ -320,7 +366,7 @@ static void load_imports(int index) {
                 if (strcmp(std_sources[s].name, std_name) == 0) known = 1;
             }
             if (!known) {
-                error(module, import->path.line, "there is no %s (the standard library has fs, time, env, http, json, ws, term, crypto, image and ai)%s", written, "");
+                error(module, import->path.line, "there is no %s (the standard library has fs, time, env, http, json, ws, term, crypto and image)%s", written, "");
                 continue;
             }
             char key[80];
@@ -342,6 +388,13 @@ static void load_imports(int index) {
 
         char *path = import_path(module, import->path);
         char *full = path != NULL ? full_path(path) : NULL;
+        int is_self = 0;
+        if (full != NULL && same_file(full, module->full)) {
+            /* logger.jabu with "import logger": the package, not this same file */
+            free(full);
+            full = NULL;
+            is_self = 1;
+        }
         if (full == NULL) {
             /* Not a file next to this one: maybe a package in jabu_modules. */
             char folder[1024];
@@ -365,7 +418,10 @@ static void load_imports(int index) {
         if (full == NULL) {
             int bare = memchr(import->path.start, '/', (size_t)import->path.length) == NULL &&
                        memchr(import->path.start, '\\', (size_t)import->path.length) == NULL;
-            if (bare) {
+            if (is_self) {
+                error(module, import->path.line, "'%s' is this same file: a file can't import itself. "
+                      "If '%s' is a package, rename this file and install it with jabu install", name, name);
+            } else if (bare) {
                 error(module, import->path.line, "could not find '%s': there is no file or installed package with that name. "
                       "If it is a package, install it with: jabu install %s", name, name);
             } else {
@@ -884,6 +940,7 @@ int load_program(const char *path, Arena *program_arena, Program *program) {
     arena = program_arena;
     had_error = 0;
     module_count = 0;
+    project_root[0] = '\0';
 
     char *full = full_path(path);
     if (full == NULL && main_text != NULL) {
@@ -977,4 +1034,5 @@ void free_modules(void) {
         free(modules[i].source);
     }
     module_count = 0;
+    project_root[0] = '\0';
 }

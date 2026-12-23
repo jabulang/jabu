@@ -27,6 +27,29 @@ fn main() {
 }
 ```
 
+### `const`: valores do arquivo todo
+
+Um valor que nunca muda e que várias funções usam pode ficar fora delas, com `const`:
+
+```jabu
+const LIMITE = 140
+const BRANCO = "#ffffff"
+
+fn texto_para(brilho: int): str {
+    if brilho > LIMITE {
+        return "#000000"
+    }
+    return BRANCO
+}
+
+fn main() {
+    print(texto_para(200))
+    print(texto_para(80))
+}
+```
+
+Com `pub const`, outros arquivos usam também, como `cores.LIMITE`. Um `const` não muda: pra guardar algo que muda, use `var` dentro da função.
+
 ## Os tipos básicos
 
 | Tipo | O que guarda | Exemplo |

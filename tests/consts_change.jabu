@@ -1,0 +1,5 @@
+const X = 1
+
+fn main() {
+    X = 2
+}

@@ -1,6 +1,0 @@
-tests/ai_errors.jabu:1: error: an ai function must say what it returns: str, int, bool, [str] or [int], alone or with '! str' near '='
-tests/ai_errors.jabu:3: error: expected what the function does, in quotes, after 'ai' near 'fn'
-tests/ai_errors.jabu:3: error: expected 'ai "what the function does"' after '=' near 'x'
-tests/ai_errors.jabu:3: error: this code is outside a function. Put it inside 'fn main() { ... }' near 'x'
-tests/ai_errors.jabu:4: error: an ai function must say what it returns: str, int, bool, [str] or [int], alone or with '! str' near '{str: int}'
-tests/ai_errors.jabu:5: error: an ai function must say what it returns: str, int, bool, [str] or [int], alone or with '! str' near 'int ! int'

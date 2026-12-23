@@ -1,0 +1,3 @@
+tests/default_params_errors.jabu:1: error: the default of 'x' must be a fixed value, like 30, "get", true or []
+tests/default_params_errors.jabu:5: error: expected int but got str
+tests/default_params_errors.jabu:14: error: missing the value of 'x' in this call to 'c'

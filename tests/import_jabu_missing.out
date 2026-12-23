@@ -1,1 +1,1 @@
-tests/import_jabu_missing.jabu:1: error: there is no jabu/nada (the standard library has fs, time, env, http, json, ws, term, crypto, image and ai)
+tests/import_jabu_missing.jabu:1: error: there is no jabu/nada (the standard library has fs, time, env, http, json, ws, term, crypto and image)

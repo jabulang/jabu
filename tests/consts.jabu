@@ -1,0 +1,17 @@
+import "modules/consts_lib"
+
+const NOMES = ["ana", "bia"]
+const DOBRO = 2 * consts_lib.LIMITE
+const SAUDACAO: str = "oi"
+
+fn main() {
+    print(consts_lib.BRANCO)
+    print(consts_lib.LIMITE + 1)
+    print(DOBRO)
+    print(SAUDACAO)
+    var copia = NOMES
+    copia.add("caio")
+    print(copia)
+    print(NOMES)
+    print(consts_lib.texto(true))
+}

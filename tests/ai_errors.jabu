@@ -1,8 +1,0 @@
-fn no_type(x: int) = ai "doubles x"
-fn no_text(x: int): int = ai
-fn not_ai(x: int): int = x * 2
-fn bad_type(x: int): {str: int} = ai "counts"
-fn bad_error(x: int): int ! int = ai "counts"
-
-fn main() {
-}

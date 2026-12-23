@@ -1,0 +1,3 @@
+tests/if_value_errors.jabu:6: error: '?' and 'catch e { }' don't work inside an 'if' used as a value: use an if with { } around the code
+tests/if_value_errors.jabu:11: error: the two sides of this 'if' give int and str: they must give the same type
+tests/if_value_errors.jabu:12: error: 'if' needs a bool but got int

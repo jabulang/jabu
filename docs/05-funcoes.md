@@ -169,6 +169,24 @@ fn main() {
 
 Os valores sem nome vêm primeiro, na ordem dos parâmetros. Depois deles, os com nome, em qualquer ordem. Se errar um nome, esquecer um valor ou passar o mesmo duas vezes, a Jabu avisa antes de rodar.
 
+## Valor padrão
+
+Um parâmetro pode ter um valor que entra quando a chamada não passa nada:
+
+```jabu
+fn get(path: str, timeout: int = 30, metodo: "get" | "post" = "get") {
+    print("{metodo} {path} em até {timeout}s")
+}
+
+fn main() {
+    get("/")
+    get("/lento", 60)
+    get("/salvar", metodo: "post")
+}
+```
+
+O padrão é um valor fixo, como `30`, `"get"`, `true` ou `[]`. Junto com os nomes, dá pra mudar só o que importa e deixar o resto como está.
+
 ## Só alguns valores: `"get" | "post"`
 
 Quando um parâmetro só pode ser um de poucos valores, escreva os valores no lugar do tipo:

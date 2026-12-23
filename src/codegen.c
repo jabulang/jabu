@@ -1589,17 +1589,25 @@ static void as_struct(Gen *gen, const Expr *value, Type wanted) {
     (void)gen;
 }
 
-/* test("x", value: 7): puts each named value in the place of its parameter. */
+static int has_defaults(const FnDecl *fn) {
+    for (int i = 0; i < fn->param_count; i++) {
+        if (fn->params[i].value != NULL) return 1;
+    }
+    return 0;
+}
+
+/* test("x", value: 7): puts each named value in the place of its parameter,
+   and the default (timeout: int = 30) where nothing was given. */
 static int order_named(Gen *gen, Expr *call, const FnDecl *fn) {
     int line = call->token.line;
-    if (!has_named(call)) return 1;
+    if (!has_named(call) && !(has_defaults(fn) && call->arg_count < fn->param_count)) return 1;
     int count = fn->param_count;
     Expr **args = keep_alloc(sizeof(Expr *) * (size_t)(count > 0 ? count : 1));
     if (args == NULL) return 0;
     for (int i = 0; i < count; i++) args[i] = NULL;
     int ok = 1;
     for (int i = 0; i < call->arg_count; i++) {
-        Token name = call->names[i];
+        Token name = call->names != NULL ? call->names[i] : (Token){ TOKEN_IDENT, "", 0, line };
         int slot = i;
         if (name.length > 0) {
             slot = -1;
@@ -1631,6 +1639,7 @@ static int order_named(Gen *gen, Expr *call, const FnDecl *fn) {
         args[slot] = call->args[i];
     }
     for (int p = 0; p < count && ok; p++) {
+        if (args[p] == NULL && fn->params[p].value != NULL) args[p] = fn->params[p].value;
         if (args[p] == NULL) {
             error(gen, line, "missing the value of '%s' in this call to '%s'", text(fn->params[p].name, 0), text(last_part(fn->name), 1));
             ok = 0;
@@ -1942,7 +1951,7 @@ static Type check_call(Gen *gen, const Expr *expr) {
         Type wanted = type_from_token(gen, fn->params[i].type);
         as_struct(gen, expr->args[i], wanted);
         Type given = check_expr(gen, expr->args[i]);
-        expect_type(gen, line, wanted, given);
+        if (expr->args[i] != fn->params[i].value) expect_type(gen, line, wanted, given);   /* defaults: see check_defaults */
     }
     return fn_result(gen, fn);
 }
@@ -1957,10 +1966,33 @@ static Type check_expr(Gen *gen, const Expr *expr) {
     return choice_base(type);
 }
 
+static int contains_try(const Expr *expr);
+
 static Type check_exact(Gen *gen, const Expr *expr) {
     int line = expr->token.line;
 
     switch (expr->kind) {
+        case EXPR_IF: {
+            Type cond = check_expr(gen, expr->left);
+            if (cond != TYPE_ERROR && cond != TYPE_BOOL) {
+                error(gen, line, "'if' needs a bool but got %s%s", type_name(cond), "");
+                return TYPE_ERROR;
+            }
+            if (contains_try(expr->args[0]) || contains_try(expr->args[1])) {
+                error(gen, line, "'?' and 'catch e { }' don't work inside an 'if' used as a value: use an if with { } around the code%s%s", "", "");
+                return TYPE_ERROR;
+            }
+            Type a = check_expr(gen, expr->args[0]);
+            Type b = check_expr(gen, expr->args[1]);
+            if (a == TYPE_ERROR || b == TYPE_ERROR || cond == TYPE_ERROR) return TYPE_ERROR;
+            if (a == b) return a;
+            if (a == TYPE_NONE && b != TYPE_NONE) return is_opt(b) ? b : opt_of(b);
+            if (b == TYPE_NONE && a != TYPE_NONE) return is_opt(a) ? a : opt_of(a);
+            if (assignable(a, b)) return a;
+            if (assignable(b, a)) return b;
+            error(gen, line, "the two sides of this 'if' give %s and %s: they must give the same type", type_name(a), type_name(b));
+            return TYPE_ERROR;
+        }
         case EXPR_IS: {
             Type type = check_expr(gen, expr->left);
             Type wanted = type_from_token(gen, expr->name);
@@ -2006,6 +2038,7 @@ static Type check_exact(Gen *gen, const Expr *expr) {
             const FnDecl *fn = find_fn(gen, expr->token);
             if (fn != NULL) {
                 if (!fn->is_anon) info_fn(gen, written_at(expr), fn);
+                if (fn->is_const) return fn_result(gen, fn);
                 return type_of_fn(gen, fn);
             }
             if (token_is(expr->token, "print") || token_is(expr->token, "input")) {
@@ -2232,10 +2265,14 @@ static Type check_exact(Gen *gen, const Expr *expr) {
                 if (ok && !assignable(first, item) && folder) {
                     char a[256];
                     snprintf(a, sizeof(a), "%s", text(expr->args[0]->left->token, 0));
+                    int before = reported_count;
                     error(gen, line, "the files of the folder give different types in %s():%s",
                           text(expr->name, 0), "");
-                    fprintf(stderr, "    %s() gives %s\n", a, type_name(first));
-                    fprintf(stderr, "    %s() gives %s\n", text(expr->args[i]->left->token, 1), type_name(item));
+                    if (reported_count > before) {
+                        /* only the first time: the same code is checked more than once */
+                        fprintf(stderr, "    %s() gives %s\n", a, type_name(first));
+                        fprintf(stderr, "    %s() gives %s\n", text(expr->args[i]->left->token, 1), type_name(item));
+                    }
                     ok = 0;
                 } else if (ok && !assignable(first, item)) {
                     error(gen, line, "all items of a list must have the same type, expected %s but got %s", type_name(first), type_name(item));
@@ -2636,6 +2673,17 @@ static void emit_c_text(FILE *out, const char *p, const char *end) {
 static void emit_expr(Gen *gen, const Expr *expr) {
     if (gen->had_error) return;
     switch (expr->kind) {
+        case EXPR_IF: {
+            Type type = check_expr(gen, expr);
+            fprintf(gen->out, "(");
+            emit_expr(gen, expr->left);
+            fprintf(gen->out, " ? ");
+            emit_value(gen, expr->args[0], type);
+            fprintf(gen->out, " : ");
+            emit_value(gen, expr->args[1], type);
+            fprintf(gen->out, ")");
+            break;
+        }
         case EXPR_IS:
             fprintf(gen->out, "((");
             emit_expr(gen, expr->left);
@@ -2776,7 +2824,8 @@ static void emit_expr(Gen *gen, const Expr *expr) {
             break;
         case EXPR_NAME:
             if (find_local(gen, expr->token) == NULL && find_fn(gen, expr->token) != NULL) {
-                fprintf(gen->out, "%s%s", find_fn(gen, expr->token)->is_extern ? "jabu_" : "f_", c_name(expr->token, 0));
+                fprintf(gen->out, "%s%s%s", find_fn(gen, expr->token)->is_extern ? "jabu_" : "f_", c_name(expr->token, 0),
+                        find_fn(gen, expr->token)->is_const ? "()" : "");
             } else {
                 fprintf(gen->out, "v_%s", text(expr->token, 0));
             }
@@ -3047,7 +3096,12 @@ static void emit_stmt_inner(Gen *gen, const Stmt *stmt) {
             Local *local = find_local(gen, stmt->name);
             Type type = check_expr(gen, stmt->value);
             if (local == NULL) {
-                unknown_name(gen, stmt->line, stmt->name, 0);
+                const FnDecl *named = find_fn(gen, stmt->name);
+                if (named != NULL && named->is_const) {
+                    error(gen, stmt->line, "'%s' is a const and can't change: use a 'var' inside the function%s", text(stmt->name, 0), "");
+                } else {
+                    unknown_name(gen, stmt->line, stmt->name, 0);
+                }
             } else if (!local->is_var) {
                 error(gen, stmt->line, "'%s' cannot change, declare it with 'var' instead of 'let'%s", text(stmt->name, 0), "");
             } else {
@@ -4300,6 +4354,51 @@ static int fill_anon_types(Gen *gen) {
     return ok;
 }
 
+/* timeout: int = 30. The default goes into each call that leaves it out, so it must be a fixed value. */
+static int fixed_value(const Expr *expr) {
+    switch (expr->kind) {
+        case EXPR_INT:
+        case EXPR_STRING:
+        case EXPR_BOOL:
+        case EXPR_NONE:
+            return 1;
+        case EXPR_UNARY:
+            return expr->token.kind == TOKEN_MINUS && expr->right->kind == EXPR_INT;
+        case EXPR_LIST:
+            for (int i = 0; i < expr->arg_count; i++) {
+                if (!fixed_value(expr->args[i])) return 0;
+            }
+            return 1;
+        case EXPR_MAP:
+            for (int i = 0; i < expr->arg_count; i++) {
+                if (!fixed_value(expr->keys[i]) || !fixed_value(expr->args[i])) return 0;
+            }
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static void check_defaults(Gen *gen, const FnDecl *fn) {
+    for (int p = 0; p < fn->param_count; p++) {
+        const Param *param = &fn->params[p];
+        if (param->value == NULL) continue;
+        if (fn->is_anon) {
+            error(gen, param->name.line, "a fn written inside other code can't have defaults: '%s'%s", text(param->name, 0), "");
+            continue;
+        }
+        if (!fixed_value(param->value)) {
+            error(gen, param->name.line, "the default of '%s' must be a fixed value, like 30, \"get\", true or []%s", text(param->name, 0), "");
+            continue;
+        }
+        Type wanted = type_from_token(gen, param->type);
+        if (wanted == TYPE_ERROR) continue;
+        as_struct(gen, param->value, wanted);
+        Type given = check_expr(gen, param->value);
+        if (given != TYPE_ERROR) fits(gen, param->name.line, wanted, given);
+    }
+}
+
 static void emit_functions(Gen *gen) {
     const Program *program = gen->program;
     FILE *out = gen->out;
@@ -4330,6 +4429,7 @@ static void emit_functions(Gen *gen) {
         }
         gen->local_count = 0;
         gen->depth = 0;
+        check_defaults(gen, fn);
         gen->return_type = fn_result(gen, fn);
         gen->in_anon = fn->is_anon;
         if (!fn->is_anon) info_fn(gen, fn->name, fn);

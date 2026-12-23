@@ -1,0 +1,1 @@
+tests/self_import.jabu:1: error: 'self_import' is this same file: a file can't import itself. If 'self_import' is a package, rename this file and install it with jabu install

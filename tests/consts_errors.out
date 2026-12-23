@@ -1,0 +1,1 @@
+tests/consts_errors.jabu:4: error: 'consts_lib.PRETO' is private: mark it with 'pub' in tests/modules/consts_lib.jabu to use it here

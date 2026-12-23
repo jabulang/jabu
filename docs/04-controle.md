@@ -17,6 +17,21 @@ fn main() {
 
 Não precisa de parênteses na condição, mas as chaves são obrigatórias.
 
+### `if` como valor
+
+Quando cada lado só escolhe um valor, o `if` pode ir direto no `let`, no `return` ou dentro do texto:
+
+```jabu
+fn main() {
+    let nota = 7
+    let situacao = if nota >= 6 { "passou" } else { "recuperação" }
+    print(situacao)
+    print("fundo {if nota >= 9 { "verde" } else { "cinza" }}")
+}
+```
+
+Cada lado tem um valor só, e o `else` é obrigatório. Os dois lados precisam dar o mesmo tipo.
+
 ## `while`: repete enquanto for verdade
 
 ```jabu

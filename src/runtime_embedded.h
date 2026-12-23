@@ -465,24 +465,6 @@ static const char *std_core_runtime[] = {
     NULL
 };
 
-static const char *std_ai_runtime[] = {
-    "/* std/ai: stops the program when an ai function that can't give an error back fails. */\n"
-    "#ifndef JABU_RUNTIME\n"
-    "#include \"../editor.h\"\n"
-    "#include \"../gc.c\"\n"
-    "#include \"../text.c\"\n"
-    "#include \"core.c\"\n"
-    "#endif\n"
-    "\n"
-    "\n"
-    "static void jabu_std__ai__stop(const char *message) {\n"
-    "    fflush(stdout);\n"
-    "    fprintf(stderr, \"error: %s\\n\", message);\n"
-    "    exit(101);\n"
-    "}\n",
-    NULL
-};
-
 static const char *std_crypto_runtime[] = {
     "/* std/crypto: hashes, HMAC, base64, hex, secure random numbers, UUIDs and\n"
     "   Ed25519 signatures, all written here in plain C: nothing to install. */\n"
@@ -1762,6 +1744,7 @@ static const char *std_http_runtime[] = {
     "\n"
     "\n"
     "#ifndef _WIN32\n"
+    "#include <fcntl.h>\n"
     "#include <netinet/in.h>\n"
     "#include <sys/socket.h>\n"
     "#include <sys/time.h>\n"
@@ -2143,6 +2126,22 @@ static const char *std_http_runtime[] = {
     "    return text;\n"
     "}\n"
     "\n"
+    "/* Writes a temporary file that only this user can read: headers carry tokens, bodies can carry\n"
+    "   passwords, and answers can carry both. On Windows the TEMP folder is already the user's own. */\n"
+    "static void jabu_write_private(const char *path, const char *data, size_t length) {\n"
+    "#ifdef _WIN32\n"
+    "    FILE *file = fopen(path, \"wb\");\n"
+    "#else\n"
+    "    remove(path);\n"
+    "    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);\n"
+    "    FILE *file = fd >= 0 ? fdopen(fd, \"wb\") : NULL;\n"
+    "    if (file == NULL && fd >= 0) close(fd);\n"
+    "#endif\n"
+    "    if (file == NULL) return;\n"
+    "    if (length > 0) fwrite(data, 1, length, file);\n"
+    "    fclose(file);\n"
+    "}\n"
+    "\n"
     "/* Gives back \"status\\nbody\". headers has one \"Name: value\" per line. */\n"
     "static const char *jabu_std__http__fetch_raw(const char *method, const char *url, const char *headers, const char *body) {\n"
     "    jabu_std_ok();\n"
@@ -2164,25 +2163,21 @@ static const char *std_http_runtime[] = {
     "    args[count++] = out_file;\n"
     "    if (body[0] != '\\0') {\n"
     "        body_file = jabu_temp_path(\"body\");\n"
-    "        FILE *file = fopen(body_file, \"wb\");\n"
-    "        if (file != NULL) {\n"
-    "            fwrite(body, 1, strlen(body), file);\n"
-    "            fclose(file);\n"
-    "        }\n"
+    "        jabu_write_private(body_file, body, strlen(body));\n"
     "        args[count++] = \"--data-binary\";\n"
     "        args[count++] = jabu_concat(\"@\", body_file);\n"
     "    }\n"
-    "    const char *p = headers;\n"
-    "    while (*p != '\\0' && count < 58) {\n"
-    "        const char *end = strchr(p, '\\n');\n"
-    "        size_t length = end != NULL ? (size_t)(end - p) : strlen(p);\n"
-    "        if (length > 0) {\n"
-    "            args[count++] = \"-H\";\n"
-    "            args[count++] = jabu_str_part(p, length);\n"
-    "        }\n"
-    "        if (end == NULL) break;\n"
-    "        p = end + 1;\n"
+    "    /* The headers go in a file (curl -H @file), not in the arguments: other users of the\n"
+    "       machine can read a program's arguments with ps, and headers carry API keys. */\n"
+    "    const char *header_file = NULL;\n"
+    "    if (headers[0] != '\\0') {\n"
+    "        header_file = jabu_temp_path(\"headers\");\n",
+    "        jabu_write_private(header_file, headers, strlen(headers));\n"
+    "        args[count++] = \"-H\";\n"
+    "        args[count++] = jabu_concat(\"@\", header_file);\n"
     "    }\n"
+    "    jabu_write_private(head_file, \"\", 0);\n"
+    "    jabu_write_private(out_file, \"\", 0);\n"
     "    args[count++] = url;\n"
     "    args[count] = NULL;\n"
     "\n"
@@ -2192,11 +2187,12 @@ static const char *std_http_runtime[] = {
     "    remove(head_file);\n"
     "    remove(out_file);\n"
     "    if (body_file != NULL) remove(body_file);\n"
+    "    if (header_file != NULL) remove(header_file);\n"
     "    if (status != 0) {\n"
     "        jabu_std_fail(status < 0 ? \"could not run curl\" : jabu_concat(\"could not reach \", url));\n"
     "        return \"\";\n"
     "    }\n"
-    "\n",
+    "\n"
     "    /* The status of the last response (after redirects): \"HTTP/1.1 200 OK\" */\n"
     "    const char *code = \"0\";\n"
     "    for (const char *line = head; line != NULL && *line != '\\0';) {\n"
@@ -9368,7 +9364,6 @@ typedef struct {
 } StdRuntime;
 
 static const StdRuntime std_runtimes[] = {
-    { "ai", std_ai_runtime },
     { "crypto", std_crypto_runtime },
     { "env", std_env_runtime },
     { "fs", std_fs_runtime },

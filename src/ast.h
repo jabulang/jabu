@@ -28,7 +28,8 @@ typedef enum {
     EXPR_NONE,      /* none */
     EXPR_TRY,       /* value? : stop here and pass the error (or none) up */
     EXPR_CATCH,     /* value catch fallback, or value catch e { ... } */
-    EXPR_IS         /* value is int: the type is in name */
+    EXPR_IS,        /* value is int: the type is in name */
+    EXPR_IF         /* if cond { a } else { b } as a value: left is cond, args[0] and args[1] the two values */
 } ExprKind;
 
 struct Expr {
@@ -82,7 +83,7 @@ struct Stmt {
 typedef struct {
     Token name;
     Token type;
-    Expr *value;   /* struct fields only: the default, as in "ativo: bool = true" (NULL when there is none) */
+    Expr *value;   /* the default, as in "ativo: bool = true" or "timeout: int = 30" (NULL when there is none) */
 } Param;
 
 typedef struct {
@@ -96,6 +97,7 @@ typedef struct {
     int is_pub;
     int is_extern;  /* written in C by the runtime; only the standard library has these */
     int is_anon;    /* fn(x: int) { ... } written inside other code, under a hidden name */
+    int is_const;   /* const LIMITE = 10: a function with no parameters, called where the name is used */
 } FnDecl;
 
 typedef struct {

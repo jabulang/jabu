@@ -1,0 +1,15 @@
+fn a(x: int = 1 + 2) {
+    print(x)
+}
+
+fn b(x: int = "um") {
+    print(x)
+}
+
+fn c(x: int, y: int = 2) {
+    print(x + y)
+}
+
+fn main() {
+    c()
+}
