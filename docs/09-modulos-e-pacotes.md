@@ -164,4 +164,6 @@ fn main() {
 
 A Jabu guarda os pacotes na pasta `jabu_modules` e anota no `jabu.json` quais o projeto usa. Quem baixar seu projeto roda `jabu install` e recebe todos.
 
+Com uma IA configurada, a Jabu também escreve um módulo que não existe, pelo jeito que você usa ele: veja [Importar o que não existe](std/ai.md#importar-o-que-não-existe).
+
 Quer publicar o seu? Veja [Criando um pacote](guias/pacotes.md).

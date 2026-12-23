@@ -94,7 +94,12 @@ sources.append("static const StdSource std_sources[] = {")
 sources += [f'    {{ "{name}", std_{name}_source }},' for name in modules]
 sources += ["    { NULL, NULL }", "};", ""]
 
-for file_name, lines in (("runtime_embedded.h", runtime), ("std_embedded.h", sources)):
+# What the compiler uses to write the modules of "import anything" with AI, read by ai_import.c.
+writer = list(header)
+writer += c_lines(os.path.join(root, "src", "ai", "guide.txt"), "ai_guide", group=True)
+writer += c_lines(os.path.join(root, "src", "ai", "writer.jabu"), "ai_writer", group=True)
+
+for file_name, lines in (("runtime_embedded.h", runtime), ("std_embedded.h", sources), ("ai_embedded.h", writer)):
     with open(os.path.join(root, "src", file_name), "w", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(lines))
-print("wrote src/runtime_embedded.h and src/std_embedded.h with std: " + ", ".join(modules))
+print("wrote src/runtime_embedded.h, src/ai_embedded.h and src/std_embedded.h with std: " + ", ".join(modules))

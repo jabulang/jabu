@@ -1,0 +1,4 @@
+fn wrong(x: int): int = ai(x) "doubles x"
+
+fn main() {
+}

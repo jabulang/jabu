@@ -19,7 +19,7 @@ Não precisa de `import`. E `ai` só é especial depois do `=` de uma função: 
 
 ## Configurando
 
-São três variáveis de ambiente, todas obrigatórias. Elas podem ficar no [`.env`](env.md):
+São três valores, e o primeiro lugar em que a Jabu procura é o ambiente. Eles podem ficar no [`.env`](env.md):
 
 ```
 JABU_AI_KEY=sua-chave
@@ -29,7 +29,83 @@ JABU_AI_MODEL=nome-do-modelo
 
 Serve qualquer servidor compatível com a API de chat da OpenAI. A Jabu chama `JABU_AI_URL` + `/chat/completions` (ou a URL como está, se já terminar assim). Se o servidor não pede chave, como um que roda no seu PC, coloque qualquer texto na `JABU_AI_KEY`.
 
-As requisições usam o `curl`, como o `http.fetch`, e desistem depois de 30 segundos.
+As requisições usam o `curl`, como o `http.fetch`, e desistem depois de 30 segundos (dá pra mudar com `timeout`).
+
+### Valores globais, no código
+
+O que não estiver no ambiente vem do `ai.configure`, que vale pro programa inteiro:
+
+```jabu
+import jabu/ai
+
+fn capital(pais: str): str ! str = ai "a capital do país, só o nome"
+
+fn main() {
+    ai.configure({
+        url: "https://api.openai.com/v1",
+        model: "nome-do-modelo",
+        system: "Responda em português",
+        timeout: 60,
+    })
+    print(capital("Japão") catch "?")
+}
+```
+
+Deixe a chave no `.env`: o que está no código vai pro git.
+
+## Instâncias: `ai.Client`
+
+Pra usar mais de um modelo ou servidor, crie um `ai.Client`. Todos os campos são opcionais: `url`, `key`, `model`, `system` (instruções que vão antes de toda pergunta) e `timeout` (segundos).
+
+```jabu
+import jabu/ai
+
+fn main() {
+    let ajudante = ai.Client { model: "modelo-pequeno", system: "Responda em uma frase" }
+
+    // uma pergunta
+    print(ajudante.ask("O que é um compilador?") catch "sem resposta")
+
+    // uma conversa
+    let resposta = ajudante.chat([
+        ai.Message { role: "user", content: "Meu nome é Ana" },
+        ai.Message { role: "assistant", content: "Oi, Ana!" },
+        ai.Message { role: "user", content: "Qual é o meu nome?" },
+    ]) catch "sem resposta"
+    print(resposta)
+
+    // sem instância: os valores globais
+    print(ai.default().ask("Oi!") catch "sem resposta")
+}
+```
+
+Cada campo vem do primeiro lugar que tiver ele:
+
+1. o `ai.Client`
+2. o ambiente e o `.env` (`url`, `key` e `model`)
+3. o `ai.configure`
+
+### Uma função com a sua instância
+
+Entre parênteses, depois do `ai`, vai qualquer coisa que dê um `ai.Client`: uma função, um parâmetro ou um campo.
+
+```jabu
+import jabu/ai
+
+fn esperto(): ai.Client {
+    return ai.Client { model: "modelo-grande" }
+}
+
+fn revisar(texto: str): str ! str = ai(esperto()) "corrige o português do texto"
+fn resumir(texto: str, cliente: ai.Client): str ! str = ai(cliente) "resume o texto em uma frase"
+
+fn main() {
+    print(revisar("nois vai") catch "?")
+    print(resumir("um texto bem grande", ai.Client { model: "modelo-pequeno" }) catch "?")
+}
+```
+
+O parâmetro usado dentro do `ai(...)` não vai no pedido, porque a chave está nele. Um cliente passado de outro jeito vai, como qualquer parâmetro. Pelo mesmo motivo, não dê `print` num cliente que tem `key`.
 
 ## O que ela pode devolver
 
@@ -243,3 +319,32 @@ fn main() {
 - A mesma chamada pode dar respostas diferentes. Pra somar preços de verdade, use um `for`.
 - Os parâmetros saem do seu computador e vão pro servidor da `JABU_AI_URL`. Não mande senha nem dado de cliente.
 - Um texto que veio de fora pode tentar enganar o modelo. Não use a resposta pra decidir quem tem permissão.
+
+## Importar o que não existe
+
+Com a IA configurada, dá pra importar um módulo que ninguém escreveu. A Jabu olha como você usa ele e pede o código pro modelo:
+
+```
+import textos
+
+fn main() {
+    print(textos.sem_acento("pão de açúcar"))
+    print(textos.eh_palindromo("arara"))
+}
+```
+
+```
+$ jabu run main.jabu
+AI is writing /projeto/ai_modules/textos.jabu (sem_acento, eh_palindromo)
+pao de acucar
+true
+```
+
+- O código fica em `ai_modules/`, do lado do `jabu.json` (ou do arquivo principal). Ele é Jabu normal: leia, mude e coloque no git. O programa compilado não chama a IA.
+- Só a primeira vez faz pedidos. Se você usar um nome novo, como `textos.outra()`, a IA escreve só ele no fim do arquivo, sem mexer no resto. Pra refazer tudo, apague o arquivo.
+- A Jabu compila o que a IA escreveu e, se tiver erro, pede pra corrigir. Depois de 3 tentativas ela desiste e deixa tudo como estava.
+- Só `jabu run` e `jabu build` fazem isso. `jabu check` e o editor mostram o erro de sempre.
+- Um arquivo seu ou um pacote instalado com o mesmo nome vem antes. Um pacote que está no `jabu.json` e não foi instalado também não é inventado: rode `jabu install`.
+- A configuração é a mesma: primeiro o ambiente e o `.env`, depois o `ai.configure`. Como isso acontece antes de o programa rodar, no `ai.configure` só valem textos escritos ali mesmo, como `model: "nome"`.
+
+**Cuidado:** os arquivos que importam o módulo vão inteiros pro servidor da IA. E o `jabu run` roda na hora o que ela escreveu, que pode usar arquivos e rede: use `jabu build` quando quiser ler antes. Se errar o nome de um import, ele também vira um módulo.

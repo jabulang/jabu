@@ -15,6 +15,7 @@
 #define jabu_pid() getpid()
 #endif
 
+#include "ai_import.h"
 #include "arena.h"
 #include "codegen.h"
 #include "lexer.h"
@@ -493,6 +494,17 @@ int main(int argc, char **argv) {
         print_tokens(source);
         free(source);
         return 0;
+    }
+
+    /* only these two write the modules that don't exist with AI: check, info and the editor never do */
+    if (strcmp(command, "run") == 0 || strcmp(command, "build") == 0) {
+        char folder[1024];
+        char self[1100];
+        char temp[1100];
+        if (own_folder(folder, sizeof(folder)) && cache_folder(temp, sizeof(temp))) {
+            snprintf(self, sizeof(self), "%s" DIR_SEPARATOR "jabu" EXE_SUFFIX, folder);
+            ai_import_enable(self, temp);
+        }
     }
 
     double start = now_seconds();

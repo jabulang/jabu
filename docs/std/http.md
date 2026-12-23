@@ -157,6 +157,8 @@ fn main() {
 
 `http.fetch(método, url, cabeçalhos, corpo)` devolve uma `http.Response` com `status` e `body`. Pra um GET simples, `http.get_text(url)` já devolve o corpo direto.
 
+Ele espera até 30 segundos. Pra esperar mais (ou menos), use `http.fetch_for(segundos, método, url, cabeçalhos, corpo)`.
+
 O `fetch` usa o `curl` do sistema, que já vem no Windows 10 e 11 e na maioria dos Linux.
 
 ## O que ainda não dá

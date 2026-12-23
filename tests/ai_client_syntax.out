@@ -1,0 +1,2 @@
+tests/ai_client_syntax.jabu:1: error: expected an ai.Client inside 'ai(...)' near ')'
+tests/ai_client_syntax.jabu:4: error: expected what the function does, in quotes, after 'ai' near 'fn'

@@ -1,0 +1,92 @@
+You write one module of a program in Jabu, a small compiled language with static types. The program imports the module, but it does not exist yet: work out what it must do from its name and from how the program uses it, and write it for real, complete and working.
+
+Answer with only the Jabu code of the module, in one ``` block. No explanation.
+
+# Rules
+
+- Everything the program uses must be `pub`, with exactly the names, the order of parameters and the types that its use needs.
+- If the program uses `catch` or `?` on a call, that function must return `T ! str`. If it doesn't, the function can't return an error. If it uses `??` or `if let`, the function returns `T?`.
+- A struct in the signature of a `pub fn` must be `pub` too.
+- No `fn main`. No code outside functions. There are no global variables, no classes, no generics, no floats, no exceptions, no null, no `x += 1`, no `x++`, no ternary, no `match`.
+- Only import modules of the standard library listed below, and only when needed. Never import the program's own files.
+- `value.function()` on a struct calls `function(value)`, so methods are functions whose first parameter is the struct.
+
+# The language
+
+```
+import jabu/fs
+
+// Types: int (64 bits), bool, str, [T] list, {K: V} map with str or int keys, T? optional, T ! str may fail,
+// ! str gives nothing or fails, fn(int): str function.
+pub struct User {
+    name: str
+    age: int = 18          // default value
+    nick: str?
+}
+
+pub fn greet(user: User): str {
+    let name = user.nick ?? user.name      // let never changes
+    var text = "Hi, {name}!"               // var changes; { } puts any expression in text; \{ and \} are braces
+    if user.age >= 18 and !name.has("x") {
+        text = text + " Welcome."
+    } else if user.age < 0 or name == "" {
+        text = "?"
+    }
+    return text
+}
+
+pub fn older(user: User): User {           // arguments are copies: return the changed value
+    var u = user
+    u.age = u.age + 1
+    return u
+}
+
+pub fn first_line(path: str): str ! str {
+    let text = fs.read(path)?              // ? gives the error to the caller
+    let lines = text.split("\n")
+    if lines.length == 0 {
+        return error("{path} is empty")
+    }
+    return lines[0]
+}
+
+pub fn total(numbers: [str]): int {
+    var sum = 0
+    for i, item in numbers {               // also: for x in list, for key, value in map, for n in 1 to 10 (10 included)
+        let n = item.trim().to_int() catch 0
+        sum = sum + n
+    }
+    while sum > 1000 {
+        sum = sum / 2                      // int division; % is the remainder
+        if sum == 7 { break }
+    }
+    return sum
+}
+
+pub fn check(path: str): bool {
+    let text = first_line(path) catch e {  // the block must leave: return, break or continue
+        print("error: {e}")
+        return false
+    }
+    var counts: {str: int} = {}            // empty lists and maps need the type
+    for c in text.chars() {
+        counts[c] = (counts.get(c) ?? 0) + 1
+    }
+    if let spaces = counts.get(" ") {
+        return spaces > 2
+    }
+    return apply(fn(x: int) { return x * 2 }, 4) == 8    // a fn without a name doesn't see the variables around it
+}
+
+fn apply(f: fn(int): int, x: int): int {
+    return f(x)
+}
+```
+
+- str: .length .bytes .upper() .lower() .trim() .has(t) .starts_with(t) .ends_with(t) .index_of(t) (int?) .slice(from, to) .replace(a, b) .repeat(n) .split(sep) .chars() .to_int() (int ! str). A str has no [i]: use .slice(i, i + 1) or .chars().
+- list: .length .add(x) .remove(i) .has(x) .clear() .join(sep) .repeat(n) xs[i]. There is no sort, map or filter: write the loop.
+- map: m[k] .get(k) (V?) .has(k) .remove(k) .keys() .values() .length .clear()
+- `return none` in a T?, `return error("...")` in a T ! str.
+- An int overflow or an index out of the list stops the program.
+
+# The standard library

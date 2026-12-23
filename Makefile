@@ -14,8 +14,8 @@ TCC_URL := https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27-win64-bi
 
 all: build/jabu
 
-EMBEDDED := src/runtime_embedded.h src/std_embedded.h
-EMBED_FROM := $(wildcard src/runtime/*.c src/runtime/std/*.c src/runtime/std/vendor/*.h src/std/*.jabu) tools/embed_runtime.py
+EMBEDDED := src/runtime_embedded.h src/std_embedded.h src/ai_embedded.h
+EMBED_FROM := $(wildcard src/runtime/*.c src/runtime/std/*.c src/runtime/std/vendor/*.h src/std/*.jabu src/ai/*) tools/embed_runtime.py
 
 # The runtime and the std are written into the compiler, so it works with no extra files.
 $(EMBEDDED) &: $(EMBED_FROM)
@@ -34,6 +34,7 @@ runtime:
 
 test: build/jabu
 	@failed=0; \
+	unset JABU_AI_URL JABU_AI_KEY JABU_AI_MODEL; \
 	for file in tests/*.jabu; do \
 		expected="$${file%.jabu}.out"; \
 		if ./build/jabu run "$$file" 2>&1 | diff -q - "$$expected" > /dev/null; then \
@@ -43,6 +44,12 @@ test: build/jabu
 			failed=1; \
 		fi; \
 	done; \
+	if python3 tests/ai_import.py ./build/jabu; then \
+		echo "  ok    tests/ai_import.py"; \
+	else \
+		echo "  FAIL  tests/ai_import.py"; \
+		failed=1; \
+	fi; \
 	exit $$failed
 
 install: build/jabu

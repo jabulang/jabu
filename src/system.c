@@ -25,6 +25,7 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <io.h>
 #include <process.h>
 #include <windows.h>
 #else
@@ -142,6 +143,32 @@ int run_program(char *const args[]) {
     return -1;
 }
 #endif
+
+#ifdef _WIN32
+#define dup _dup
+#define dup2 _dup2
+#define close _close
+#define fileno _fileno
+#endif
+
+int run_process_to(char *const args[], const char *path) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return -1;
+    fflush(stdout);
+    fflush(stderr);
+    int out = dup(1);
+    int err = dup(2);
+    dup2(fileno(file), 1);
+    dup2(fileno(file), 2);
+    int status = run_process(args);
+    fflush(stderr);
+    dup2(out, 1);
+    dup2(err, 2);
+    close(out);
+    close(err);
+    fclose(file);
+    return status;
+}
 
 char *read_file(const char *path) {
     FILE *file = fopen(path, "rb");

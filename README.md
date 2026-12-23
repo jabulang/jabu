@@ -134,6 +134,7 @@ Veja a lista e como publicar o seu em [jabulang/packages](https://github.com/jab
 | Arquivos | `import jabu/fs`, `fs.read("a.txt")?`, `fs.write(...)`, `fs.list("pasta")` |
 | JSON | `import jabu/json`, `json.parse(texto)?`, `json.encode(valor)` |
 | Web | `import jabu/http`, servidor com rotas e `http.fetch` para chamar APIs |
+| IA | `fn resumo(t: str): str ! str = ai "resume o texto"`, `ai.Client` e `import` de um módulo que a IA escreve: [Funções com IA](docs/std/ai.md) |
 | WebSocket | `import jabu/ws`, `ws.connect("wss://...")`, `ws.send`, `ws.receive` |
 | Tempo e ambiente | `jabu/time` (`now`, `sleep`, `format`) e `jabu/env` (`get`, `args`) |
 

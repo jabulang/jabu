@@ -905,10 +905,24 @@ static char *add_text(char *out, const char *start, int length) {
     return out + length;
 }
 
+/* 1 when the name shows up as a whole word in the code. */
+static int has_word(const char *code, int length, Token name) {
+    for (int i = 0; i + name.length <= length; i++) {
+        if (memcmp(code + i, name.start, (size_t)name.length) != 0) continue;
+        unsigned char before = i > 0 ? (unsigned char)code[i - 1] : ' ';
+        unsigned char after = i + name.length < length ? (unsigned char)code[i + name.length] : ' ';
+        if (before == '_' || before >= 0x80 || isalnum(before)) continue;
+        if (after == '_' || after >= 0x80 || isalnum(after)) continue;
+        return 1;
+    }
+    return 0;
+}
+
 /* fn total(order: Order): int = ai "adds up the order"
    The body becomes a call to jabu/ai, written as Jabu code and parsed like any other:
-   { return __ai.int_or_stop("total", "adds up the order", "order (Order): {order}\n") }
-   With ": int ! str" it is __ai.int, which gives the error back in place of stopping. */
+   { return __ai.int_or_stop(__ai.default(), "total", "adds up the order", "order (Order): {order}\n") }
+   With ": int ! str" it is __ai.int, which gives the error back in place of stopping.
+   The first argument is the ai.Client: __ai.default(), or the one in "= ai(client) ...". */
 static void parse_ai_body(Parser *parser, FnDecl *fn) {
     Token at = parser->previous;
     if (!check(parser, TOKEN_IDENT) || parser->current.length != 2 || memcmp(parser->current.start, "ai", 2) != 0) {
@@ -916,6 +930,27 @@ static void parse_ai_body(Parser *parser, FnDecl *fn) {
         return;
     }
     advance(parser);
+
+    /* ai(client): any expression that gives an ai.Client, copied as it is written */
+    const char *client = "__ai.default()";
+    int client_length = (int)strlen(client);
+    int own_client = 0;
+    if (match(parser, TOKEN_LPAREN)) {
+        client = parser->previous.start + 1;
+        for (int depth = 0; !check(parser, TOKEN_EOF); advance(parser)) {
+            if (check(parser, TOKEN_LPAREN)) depth++;
+            if (check(parser, TOKEN_RPAREN) && depth-- == 0) break;
+        }
+        client_length = (int)(parser->current.start - client);
+        own_client = 1;
+        if (parser->previous.kind == TOKEN_LPAREN && check(parser, TOKEN_RPAREN)) {
+            error_at(parser, parser->current, "expected an ai.Client inside 'ai(...)'");
+            advance(parser);
+            match(parser, TOKEN_STRING);
+            return;
+        }
+        expect(parser, TOKEN_RPAREN, "expected ')' after the ai.Client");
+    }
     expect(parser, TOKEN_STRING, "expected what the function does, in quotes, after 'ai'");
     if (parser->panic) return;
     Token prompt = parser->previous;
@@ -953,13 +988,15 @@ static void parse_ai_body(Parser *parser, FnDecl *fn) {
     }
 
     /* each parameter shows up as name (type): {name}, where the type can have braces to escape */
-    size_t size = 128 + (size_t)fn->name.length + (size_t)prompt.length;
+    size_t size = 128 + (size_t)client_length + (size_t)fn->name.length + (size_t)prompt.length;
     for (int i = 0; i < fn->param_count; i++) {
         size += 2 * (size_t)fn->params[i].name.length + 2 * (size_t)fn->params[i].type.length + 16;
     }
     char *code = arena_alloc(parser->arena, size);
     char *out = code;
-    out += sprintf(out, "{ return __ai.%s%s(\"", call, can_fail ? "" : "_or_stop");
+    out += sprintf(out, "{ return __ai.%s%s(", call, can_fail ? "" : "_or_stop");
+    out = add_text(out, client, client_length);
+    out = add_text(out, ", \"", 3);
     out = add_text(out, fn->name.start, fn->name.length);
     out = add_text(out, "\", ", 3);
     out = add_text(out, prompt.start, prompt.length);
@@ -967,6 +1004,8 @@ static void parse_ai_body(Parser *parser, FnDecl *fn) {
     for (int i = 0; i < fn->param_count; i++) {
         Token name = fn->params[i].name;
         Token type = fn->params[i].type;
+        /* what makes the client stays out of the question: it has the key inside */
+        if (own_client && has_word(client, client_length, name)) continue;
         out = add_text(out, name.start, name.length);
         out = add_text(out, " (", 2);
         for (int c = 0; c < type.length; c++) {

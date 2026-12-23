@@ -18,7 +18,7 @@ extern fn accept_raw(server: int): int
 extern fn read_raw(client: int): str
 extern fn write_raw(client: int, data: str)
 extern fn close_raw(client: int)
-extern fn fetch_raw(method: str, url: str, headers: str, body: str): str
+extern fn fetch_raw(seconds: int, method: str, url: str, headers: str, body: str): str
 extern fn byte_length(text: str): int
 extern fn file_size_raw(path: str): int
 extern fn send_file_raw(client: int, path: str)
@@ -366,11 +366,16 @@ pub fn reason(status: int): str {
 
 // fetch("GET", "https://api.github.com/zen", {}, "")
 pub fn fetch(method: str, url: str, headers: {str: str}, body: str): Response ! str {
+    return fetch_for(30, method, url, headers, body)
+}
+
+// The same as fetch, waiting for as many seconds as you say.
+pub fn fetch_for(seconds: int, method: str, url: str, headers: {str: str}, body: str): Response ! str {
     var lines = ""
     for name, value in headers {
         lines = lines + name + ": " + value + "\n"
     }
-    let raw = fetch_raw(method.upper(), url, lines, body)
+    let raw = fetch_raw(seconds, method.upper(), url, lines, body)
     if failed() {
         return error(error_text())
     }

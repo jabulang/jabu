@@ -2,6 +2,7 @@
 #define _XOPEN_SOURCE 700
 #endif
 
+#include "ai_import.h"
 #include "module.h"
 #include "package.h"
 #include "parser.h"
@@ -35,6 +36,11 @@ static Module modules[MAX_MODULES];
 static int module_count = 0;
 static Arena *arena;
 static int had_error = 0;
+
+/* The modules a model has to write, or add names to. */
+static AiModule ai_modules[MAX_AI_MODULES];
+static int ai_module_count = 0;
+static int ai_import_done = 0;   /* they were written already: what is missing now is an error */
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-nonliteral"
@@ -279,6 +285,28 @@ static void load_folder(int index, int i) {
     free(path);
 }
 
+/* The folder of a module's file. */
+static void own_folder_of(const Module *module, char *folder, size_t size) {
+    snprintf(folder, size, "%s", module->full);
+    char *last = NULL;
+    for (char *p = folder; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') last = p;
+    }
+    if (last != NULL) *last = '\0';
+}
+
+static AiModule *ai_module_at(const char *name, const char *path) {
+    for (int i = 0; i < ai_module_count; i++) {
+        if (strcmp(ai_modules[i].path, path) == 0) return &ai_modules[i];
+    }
+    if (ai_module_count == MAX_AI_MODULES) return NULL;
+    AiModule *found = &ai_modules[ai_module_count++];
+    memset(found, 0, sizeof(*found));
+    snprintf(found->name, sizeof(found->name), "%s", name);
+    snprintf(found->path, sizeof(found->path), "%s", path);
+    return found;
+}
+
 static void load_imports(int index) {
     Module *module = &modules[index];
     Program *program = &module->program;
@@ -345,12 +373,7 @@ static void load_imports(int index) {
         if (full == NULL) {
             /* Not a file next to this one: maybe a package in jabu_modules. */
             char folder[1024];
-            snprintf(folder, sizeof(folder), "%s", module->full);
-            char *last = NULL;
-            for (char *p = folder; *p != '\0'; p++) {
-                if (*p == '/' || *p == '\\') last = p;
-            }
-            if (last != NULL) *last = '\0';
+            own_folder_of(module, folder, sizeof(folder));
             char *package = package_import_path(folder, import->path.start, import->path.length);
             if (package != NULL) {
                 full = full_path(package);
@@ -360,11 +383,30 @@ static void load_imports(int index) {
                 } else {
                     free(package);
                 }
+            } else if (memchr(import->path.start, '/', (size_t)import->path.length) == NULL) {
+                /* or a module that AI wrote before, in ai_modules */
+                char written[100];
+                snprintf(written, sizeof(written), "%.*s", import->path.length, import->path.start);
+                char *made = ai_module_path(folder, written);
+                if (made != NULL) {
+                    full = full_path(made);
+                    free(path);
+                    path = made;
+                }
             }
         }
         if (full == NULL) {
             int bare = memchr(import->path.start, '/', (size_t)import->path.length) == NULL &&
                        memchr(import->path.start, '\\', (size_t)import->path.length) == NULL;
+            if (bare && !ai_import_done && ai_import_ready()) {
+                char folder[1024], written[100], place[1200];
+                own_folder_of(&modules[0], folder, sizeof(folder));
+                snprintf(written, sizeof(written), "%.*s", import->path.length, import->path.start);
+                if (ai_module_place(folder, written, place, sizeof(place)) && ai_module_at(written, place) != NULL) {
+                    free(path);
+                    continue;
+                }
+            }
             if (bare) {
                 error(module, import->path.line, "could not find '%s': there is no file or installed package with that name. "
                       "If it is a package, install it with: jabu install %s", name, name);
@@ -405,6 +447,75 @@ static int own_fn(const Module *module, Token name) {
 
 static int own_struct(const Module *module, const char *start, int length) {
     return find_struct(module, start, length) != NULL;
+}
+
+/* Writing modules with AI */
+
+typedef struct {
+    int target;        /* the module, when its file exists, or -1 */
+    const char *name;
+    const char *path;
+} AiUse;
+
+/* The program uses this name of the module: if the module doesn't have it, AI has to write it. */
+static void ai_use(const char *name, size_t length, void *data) {
+    AiUse *use = data;
+    if (use->target >= 0 && (find_fn(&modules[use->target], name, (int)length) != NULL ||
+                             find_struct(&modules[use->target], name, (int)length) != NULL)) return;
+    AiModule *module = ai_module_at(use->name, use->path);
+    if (module != NULL) ai_module_needs(module, name, length);
+}
+
+/* "path" is a file inside an ai_modules folder. */
+static int in_ai_modules(const char *path) {
+    const char *file = path;
+    for (const char *p = path; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') file = p + 1;
+    }
+    return file - path >= 11 && memcmp(file - 11, "ai_modules", 10) == 0;
+}
+
+/* For each import of a module of ai_modules: which names are missing in it, and who uses it. */
+static void find_ai_uses(void) {
+    for (int pass = 0; pass < 2; pass++) {   /* first the names, then the files of the ones to write */
+        for (int m = 0; m < module_count; m++) {
+            const Program *program = &modules[m].program;
+            for (int i = 0; i < program->import_count; i++) {
+                const Import *import = &program->imports[i];
+                int target = modules[m].imports[i];
+                if (import->is_folder || target == m || (target >= 0 && !in_ai_modules(modules[target].path))) continue;
+                char name[100], folder[1024], place[1200];
+                snprintf(name, sizeof(name), "%.*s", import->path.length, import->path.start);
+                own_folder_of(&modules[0], folder, sizeof(folder));
+                if (target >= 0) snprintf(place, sizeof(place), "%s", modules[target].path);
+                else if (!ai_module_place(folder, name, place, sizeof(place))) continue;
+
+                if (pass == 0) {
+                    AiUse use = { target, name, place };
+                    if (import->is_selective) {
+                        for (int p = 0; p < import->pick_count; p++) {
+                            ai_use(import->picks[p].start, (size_t)import->picks[p].length, &use);
+                        }
+                    } else {
+                        ai_module_uses(modules[m].source, import->name.start, (size_t)import->name.length, ai_use, &use);
+                    }
+                    continue;
+                }
+                for (int a = 0; a < ai_module_count; a++) {
+                    AiModule *wanted = &ai_modules[a];
+                    if (strcmp(wanted->path, place) != 0) continue;
+                    if (target >= 0 && wanted->base == NULL) {
+                        wanted->base = copy_text(modules[target].source, strlen(modules[target].source));
+                    }
+                    text_puts(&wanted->users, "\n");
+                    text_puts(&wanted->users, modules[m].path);
+                    text_puts(&wanted->users, ":\n\n```\n");
+                    text_puts(&wanted->users, modules[m].source);
+                    text_puts(&wanted->users, "\n```\n");
+                }
+            }
+        }
+    }
 }
 
 /* Something from another module can only be used if it is marked with 'pub'. */
@@ -880,8 +991,8 @@ const char *module_main_text(void) {
     return module_count > 0 ? modules[0].source : NULL;
 }
 
-int load_program(const char *path, Arena *program_arena, Program *program) {
-    arena = program_arena;
+/* Reads the main file and every file it imports. */
+static int load_files(const char *path) {
     had_error = 0;
     module_count = 0;
 
@@ -936,9 +1047,29 @@ int load_program(const char *path, Arena *program_arena, Program *program) {
                 error(module, module->program.fns[f].name.line, "'extern' is only for the standard library%s%s", "", "");
             }
         }
+        if (!is_std) ai_import_configure(module->source);
         load_imports(i);
     }
-    if (had_error) return 0;
+    return !had_error;
+}
+
+int load_program(const char *path, Arena *program_arena, Program *program) {
+    arena = program_arena;
+    ai_module_count = 0;
+    ai_import_done = main_text != NULL;   /* text that isn't on disk can't be checked by another jabu */
+    if (!load_files(path)) return 0;
+    if (!ai_import_done && ai_import_ready()) {
+        find_ai_uses();
+        if (ai_module_count > 0) {
+            int written = ai_import_write(ai_modules, ai_module_count, path);
+            for (int i = 0; i < ai_module_count; i++) ai_module_free(&ai_modules[i]);
+            ai_module_count = 0;
+            if (!written) return 0;
+            ai_import_done = 1;
+            free_modules();
+            if (!load_files(path)) return 0;
+        }
+    }
 
     for (int i = 0; i < module_count; i++) check_picks(&modules[i]);
     if (had_error) return 0;

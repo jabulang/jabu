@@ -3,6 +3,15 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## Unreleased
+
+### Added
+
+- `import anything`: with AI configured, `jabu run` and `jabu build` write a module that doesn't exist, from how the program uses it. The code goes to `ai_modules/`, is checked by the compiler and sent back to the model when it has errors (3 tries). A name used later is added to the end of the file. `jabu check` and the editor never do it, and a package listed in `jabu.json` still asks for `jabu install`.
+- `ai.Client`: `ai.Client { model: "..." }` makes an instance with its own `url`, `key`, `model`, `system` and `timeout`. `client.ask(question)` and `client.chat(messages)` talk to it, and `ai.default()` is the one with the global values.
+- `fn f(x: int): str = ai(client) "..."` uses that instance.
+- `ai.configure({ ... })` sets the values for the whole program. A `Client` comes first, then the environment, then `ai.configure`.
+- `http.fetch_for(seconds, method, url, headers, body)` is `http.fetch` with your own time limit.
 ## 1.12.1
 
 ### Added

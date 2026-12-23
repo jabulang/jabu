@@ -391,7 +391,7 @@ static const char *jabu_read_file(const char *path) {
 }
 
 /* Gives back "status\nbody". headers has one "Name: value" per line. */
-static const char *jabu_std__http__fetch_raw(const char *method, const char *url, const char *headers, const char *body) {
+static const char *jabu_std__http__fetch_raw(int64_t seconds, const char *method, const char *url, const char *headers, const char *body) {
     jabu_std_ok();
     const char *head_file = jabu_temp_path("head");
     const char *out_file = jabu_temp_path("out");
@@ -402,7 +402,9 @@ static const char *jabu_std__http__fetch_raw(const char *method, const char *url
     args[count++] = "-s";
     args[count++] = "-L";
     args[count++] = "--max-time";
-    args[count++] = "30";
+    char limit[24];
+    snprintf(limit, sizeof(limit), "%lld", (long long)seconds);
+    args[count++] = limit;
     args[count++] = "-X";
     args[count++] = method;
     args[count++] = "-D";

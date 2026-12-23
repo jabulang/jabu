@@ -15,6 +15,8 @@
 
 /* Runs a program and waits for it. Returns its exit code, or -1 if it could not start. */
 int run_process(char *const args[]);
+/* The same, with what the program prints (and its errors) going to a file. */
+int run_process_to(char *const args[], const char *path);
 /* Runs the user's program: Ctrl+C stops it, but not jabu, which cleans up after. */
 int run_program(char *const args[]);
 

@@ -1,0 +1,1 @@
+tests/ai_client_errors.jabu:1: error: expected std.ai.Client but got int

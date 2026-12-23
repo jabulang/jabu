@@ -1,0 +1,39 @@
+// Run by the compiler, to write the module of an import that doesn't exist (src/ai_import.c).
+// The argument is a folder with system.txt and user.txt; the answer goes to answer.txt,
+// or what went wrong to error.txt.
+
+import jabu/ai
+import jabu/env
+import jabu/fs
+
+// The code inside the first ``` block, or the whole answer when there is none.
+fn code_of(answer: str): str {
+    let parts = answer.split("```")
+    if parts.length < 2 {
+        return answer.trim() + "\n"
+    }
+    let block = parts[1]
+    let line = block.index_of("\n") ?? 0
+    return block.slice(line, block.length).trim() + "\n"
+}
+
+fn write(folder: str): ! str {
+    // what the program writes in ai.configure, found by the compiler
+    ai.configure({
+        url: env.get("JABU_AI_CONFIGURED_URL") ?? "",
+        key: env.get("JABU_AI_CONFIGURED_KEY") ?? "",
+        model: env.get("JABU_AI_CONFIGURED_MODEL") ?? "",
+    })
+    let client = ai.Client { system: fs.read(folder + "/system.txt")?, timeout: 300 }
+    let answer = client.ask(fs.read(folder + "/user.txt")?)?
+    fs.write(folder + "/answer.txt", code_of(answer))?
+}
+
+fn main() {
+    let folder = env.args()[0]
+    write(folder) catch e {
+        fs.write(folder + "/error.txt", e) catch problem {
+            print(problem)
+        }
+    }
+}

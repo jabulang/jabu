@@ -1,0 +1,5 @@
+fn empty(x: int): int = ai() "doubles x"
+fn no_text(x: int): int = ai(x)
+
+fn main() {
+}
