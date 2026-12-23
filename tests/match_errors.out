@@ -1,0 +1,6 @@
+tests/match_errors.jabu:2: error: this match has no line for str: add one, or an 'else =>'
+tests/match_errors.jabu:10: error: "z" is not one of "a" | "b" | "c"
+tests/match_errors.jabu:15: error: a match on int needs an 'else =>' for the other values
+tests/match_errors.jabu:23: error: 1 already has a line in this match
+tests/match_errors.jabu:31: error: this is int | str, so it is never bool
+tests/match_errors.jabu:37: error: a match on any needs an 'else =>': any can be anything

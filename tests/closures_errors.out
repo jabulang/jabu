@@ -1,0 +1,2 @@
+tests/closures_errors.jabu:8: error: 'xs' comes from outside this fn: inside it, it is a copy and can't change. Return the new value instead
+tests/closures_errors.jabu:4: error: 'total' comes from outside this fn: inside it, it is a copy and can't change. Return the new value instead

@@ -1,0 +1,12 @@
+tests/runner/math_test.jabu
+  ok    soma dois números
+  ok    listas, structs, mapas e opcionais
+  FAIL  o que falha aparece com a linha
+        tests/runner/math_test.jabu:17: check(math.soma(1, 1) == 3)
+        tests/runner/math_test.jabu:18: expected 3, got 2
+        tests/runner/math_test.jabu:19: expected "olá", got "oi"
+        tests/runner/math_test.jabu:20: expected [3], got [2]
+  ok    depois de uma falha, os outros continuam
+3 passed, 1 failed
+
+1 of 1 file with failures

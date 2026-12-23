@@ -9,6 +9,9 @@
    and the program does not need a main (for libraries). */
 int codegen_c(const Program *program, const char *path, FILE *out);
 
+/* jabu test: the program runs the test "..." { } blocks of the file instead of main. */
+void codegen_test_mode(int on);
+
 /* For the editor: while checking, write to out what each name in text is, so hovering a name
    shows its type. One JSON object per line: {"line":3,"col":8,"length":4,"text":"nome: str"}.
    col counts bytes from 0. */

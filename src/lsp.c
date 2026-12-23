@@ -11,6 +11,7 @@
 #endif
 
 #include "lsp.h"
+#include "fmt.h"
 #include "json.h"
 #include "system.h"
 
@@ -494,6 +495,31 @@ static void check(Document *document) {
 }
 
 /* Hover: the name under the cursor, from the lines of "jabu info". */
+/* Format Document: the whole text again, as jabu fmt writes it. */
+static void format_document(const Json *id, const Json *params) {
+    Json *doc = json_get(params, "textDocument");
+    const char *uri = doc != NULL ? json_string(doc, "uri") : NULL;
+    Document *document = uri != NULL ? find_document(uri) : NULL;
+    const char *error = NULL;
+    char *formatted = document != NULL ? format_source(document->text, &error) : NULL;
+    if (formatted == NULL || strcmp(formatted, document->text) == 0) {
+        free(formatted);
+        reply(id, "[]");
+        return;
+    }
+    int lines = 1;
+    for (const char *p = document->text; *p != '\0'; p++) lines += *p == '\n';
+    Text result = { 0 };
+    char range[160];
+    snprintf(range, sizeof(range), "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":%d,\"character\":0}},\"newText\":", lines);
+    add(&result, range);
+    add_string(&result, formatted);
+    add(&result, "}]");
+    reply(id, result.data);
+    free(result.data);
+    free(formatted);
+}
+
 static void hover(const Json *id, const Json *params) {
     Json *doc = json_get(params, "textDocument");
     Json *position = json_get(params, "position");
@@ -618,7 +644,7 @@ int lsp_main(const char *jabu, const char *temp) {
         } else if (strcmp(method, "initialize") == 0) {
             Text result = { 0 };
             add(&result, "{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},"
-                         "\"hoverProvider\":true},\"serverInfo\":{\"name\":\"jabu\",\"version\":");
+                         "\"hoverProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"jabu\",\"version\":");
             add_string(&result, JABU_VERSION);
             add(&result, "}}");
             reply(id, result.data);
@@ -642,6 +668,8 @@ int lsp_main(const char *jabu, const char *temp) {
             }
         } else if (strcmp(method, "textDocument/hover") == 0 && params != NULL) {
             hover(id, params);
+        } else if (strcmp(method, "textDocument/formatting") == 0 && params != NULL) {
+            format_document(id, params);
         } else if (strcmp(method, "shutdown") == 0) {
             shutting_down = 1;
             reply(id, "null");

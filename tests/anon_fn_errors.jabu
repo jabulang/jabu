@@ -1,7 +1,7 @@
 fn main() {
     let prefixo = "!"
     let f = fn(texto: str) {
-        return prefixo + texto
+        return prefixo + texto + sufixo
     }
     print(f("oi"))
 }

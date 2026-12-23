@@ -58,8 +58,18 @@ typedef enum {
     STMT_FOR,
     STMT_WHILE,
     STMT_BREAK,
-    STMT_CONTINUE
+    STMT_CONTINUE,
+    STMT_MATCH
 } StmtKind;
+
+/* One line of a match: int => ..., "get", "post" => ..., else => ... */
+typedef struct {
+    Token *patterns;   /* types for int | str and any, or fixed values: "get", 1, -1, true */
+    int pattern_count;
+    int is_else;
+    int line;
+    Block body;
+} MatchArm;
 
 struct Stmt {
     StmtKind kind;
@@ -78,6 +88,8 @@ struct Stmt {
     Block else_body;
     int has_else;
     int is_let;      /* if let name = optional { ... } */
+    MatchArm *arms;  /* match value { ... } */
+    int arm_count;
 };
 
 typedef struct {
@@ -98,6 +110,8 @@ typedef struct {
     int is_extern;  /* written in C by the runtime; only the standard library has these */
     int is_anon;    /* fn(x: int) { ... } written inside other code, under a hidden name */
     int is_const;   /* const LIMITE = 10: a function with no parameters, called where the name is used */
+    int is_test;    /* test "soma" { ... }: run by jabu test, under a hidden name */
+    Token test_name;
 } FnDecl;
 
 typedef struct {

@@ -22,6 +22,8 @@ extern fn fetch_raw(method: str, url: str, headers: str, body: str): str
 extern fn byte_length(text: str): int
 extern fn file_size_raw(path: str): int
 extern fn send_file_raw(client: int, path: str)
+extern fn last_ip_raw(): str
+extern fn limit_hit_raw(key: str, max: int, seconds: int): bool
 extern fn failed(): bool
 extern fn error_text(): str
 
@@ -35,6 +37,7 @@ pub struct Request {
     params: {str: str}
     headers: {str: str}
     body: str
+    ip: str = ""        // who asked, like "203.0.113.7". Behind a proxy, see http.real_ip
 }
 
 pub struct Response {
@@ -49,6 +52,8 @@ pub struct Route {
     path: str
     handler: fn(Request): Response
     folder: str = ""    // set by http.static: the folder its files come from
+    check: (fn(Request): Response?)? = none           // set by http.before
+    change: (fn(Request, Response): Response)? = none // set by http.after
 }
 
 // Responses
@@ -152,6 +157,67 @@ pub fn static(path: str, folder: str): Route {
     return Route { method: "GET", path: prefix + "/*file", handler: no_page, folder: folder }
 }
 
+// Runs before the routes, for every request. Give back a response to answer right there
+// (a login that failed, too many requests), or none to go on to the routes:
+// http.before(fn(req) { if req.headers.get("authorization") == none { return http.text(401, "Login") } return none })
+pub fn before(check: fn(Request): Response?): Route {
+    return Route { method: "BEFORE", path: "*", handler: no_page, check: check }
+}
+
+// Runs after the route, for every response, and gives back the one to send:
+// http.after(fn(req, res) { return http.with_header(res, "X-Powered-By", "Jabu") })
+pub fn after(change: fn(Request, Response): Response): Route {
+    return Route { method: "AFTER", path: "*", handler: no_page, change: change }
+}
+
+// At most max requests from each address in each window of seconds; the rest get 429.
+// http.limit(60, 60): 60 per minute. Behind a proxy it counts by http.real_ip.
+pub fn limit(max: int, seconds: int): Route {
+    return before(fn(req: Request): Response? {
+        if limit_hit_raw("{max}/{seconds} {real_ip(req)}", max, seconds) {
+            return with_header(text(429, "Too Many Requests"), "Retry-After", "{seconds}")
+        }
+        return none
+    })
+}
+
+// Lets pages from these sites call the API from the browser: http.allow_from(["https://meusite.com"]).
+// With ["*"], any site.
+pub fn allow_from(origins: [str]): Route {
+    return after(fn(req: Request, res: Response): Response {
+        let origin = req.headers.get("origin") ?? ""
+        if origins.has("*") {
+            return cors(res)
+        }
+        if origin != "" and origins.has(origin) {
+            var result = cors(res)
+            result.headers["Access-Control-Allow-Origin"] = origin
+            result.headers["Vary"] = "Origin"
+            return result
+        }
+        return res
+    })
+}
+
+// The address of who asked when the server is behind a proxy (Cloudflare, Discloud, nginx), which
+// sends it in a header. Use it only behind a proxy: without one, anyone can write these headers.
+pub fn real_ip(req: Request): str {
+    for name in ["cf-connecting-ip", "x-real-ip"] {
+        if let value = req.headers.get(name) {
+            if value.trim() != "" {
+                return value.trim()
+            }
+        }
+    }
+    if let forwarded = req.headers.get("x-forwarded-for") {
+        let first = forwarded.split(",")[0].trim()
+        if first != "" {
+            return first
+        }
+    }
+    return req.ip
+}
+
 // What to answer when no route matches, in place of the plain "Not Found":
 // http.fallback(fn(req) { return http.html(404, "<h1>Não achei</h1>") })
 pub fn fallback(handler: fn(Request): Response): Route {
@@ -197,15 +263,23 @@ pub fn serve(port: int, routes: [Route]): ! str {
 }
 
 fn answer(client: int, routes: [Route]) {
+    let ip = last_ip_raw()
     let raw = read_raw(client)
     var response = text(400, "Bad Request")
     var method = "?"
     var path = "?"
     if !failed() {
-        if let req = parse_request(raw) {
+        if let parsed = parse_request(raw) {
+            var req = parsed
+            req.ip = ip
             method = req.method
             path = req.path
             response = dispatch(req, routes)
+            for r in routes {
+                if let change = r.change {
+                    response = change(req, response)
+                }
+            }
         }
     }
     write_raw(client, render(response))
@@ -217,10 +291,17 @@ fn answer(client: int, routes: [Route]) {
 }
 
 fn dispatch(req: Request, routes: [Route]): Response {
+    for r in routes {
+        if let check = r.check {
+            if let early = check(req) {
+                return early
+            }
+        }
+    }
     var path_found = false
     for r in routes {
-        if r.method == "*" {
-            continue   // the fallback, used only when nothing else matches
+        if r.method == "*" or r.method == "BEFORE" or r.method == "AFTER" {
+            continue   // the fallback is used only when nothing else matches
         }
         if r.folder != "" {
             if req.method == "GET" or req.method == "HEAD" {

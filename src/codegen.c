@@ -31,6 +31,7 @@ typedef struct {
     Type type;
     int is_var;
     int depth;
+    int is_captured;   /* a variable from outside a fn(...) { }, copied in when the fn was made */
 } Local;
 
 #define MAX_LOCALS 256
@@ -51,6 +52,9 @@ typedef struct {
     int hoisted_id[64];
     int hoisted_count;
     int in_anon;              /* checking a fn(...) { } written inside other code */
+    int in_test;              /* inside a test "..." { }, where check and check_equal work */
+    const FnDecl *anon_fn;    /* the fn(...) { } being checked, to find the variables it takes from outside */
+    int first_pass;           /* checking only: the C goes nowhere */
     const Expr *last_expr;    /* the last value checked, and its type before "get" | "post" becomes str */
     Type last_exact;
 } Gen;
@@ -969,12 +973,6 @@ static void unknown_name(Gen *gen, int line, Token name, int is_call) {
     for (int i = 0; i < gen->local_count; i++) {
         hint_add(&hint, name.start, name.length, gen->locals[i].name.start, gen->locals[i].name.length);
     }
-    if (gen->in_anon && hint.best[0] == '\0') {
-        /* most likely a variable of the code around the fn(...) { } */
-        error(gen, line, "unknown name '%s'%s", text(name, 0),
-              ". A fn(...) { } written inside other code can't use the variables around it: pass it as a parameter");
-        return;
-    }
     error(gen, line, is_call ? "unknown function '%s'%s" : "unknown name '%s'%s", text(name, 0), hint_text(&hint));
 }
 
@@ -1107,6 +1105,7 @@ static void declare(Gen *gen, Token name, Type type, int is_var) {
     local->type = type;
     local->is_var = is_var;
     local->depth = gen->depth;
+    local->is_captured = 0;
 }
 
 static void begin_scope(Gen *gen) {
@@ -1253,13 +1252,20 @@ static const Expr *place_root(const Expr *expr) {
     return expr;
 }
 
+static const Local *taken_from_outside(Gen *gen, Token name);
+
 static int check_changeable(Gen *gen, const Expr *place, int line) {
     const Expr *root = place_root(place);
     if (!is_place(place) || root->kind != EXPR_NAME) {
         error(gen, line, "only values stored in a variable can be changed%s%s", "", "");
         return 0;
     }
-    Local *local = find_local(gen, root->token);
+    const Local *local = find_local(gen, root->token);
+    if (local == NULL) local = taken_from_outside(gen, root->token);
+    if (local != NULL && local->is_captured) {
+        error(gen, line, "'%s' comes from outside this fn: inside it, it is a copy and can't change. Return the new value instead%s", text(root->token, 0), "");
+        return 0;
+    }
     if (local != NULL && !local->is_var) {
         error(gen, line, "'%s' cannot change, declare it with 'var' instead of 'let'%s", text(root->token, 0), "");
         return 0;
@@ -1700,6 +1706,85 @@ static Token last_part(Token name) {
 /* fn dobro(x: int) { return x * 2 } returns int: a function without a written return type
    takes the type of its first "return value". To know it before the function is used, its body
    is checked once on its own, writing the C nowhere. */
+/* fn(...) { } that use variables from outside: for each function, what was visible where it was
+   written (seen), and what its body takes from there (taken). Named functions used as values
+   get a small wrapper with the same shape (see emit_closures). */
+typedef struct {
+    Local *seen;
+    int seen_count;
+    Local *taken;
+    int taken_count;
+    int used_as_value;
+    int from_parent;      /* the first seen came from the fn(...) { } it is written in */
+    int parent;           /* that fn, or -1 */
+} Closure;
+static Closure *closures = NULL;
+static int closure_count = 0;
+
+static void free_closures(void) {
+    for (int i = 0; i < closure_count; i++) {
+        free(closures[i].seen);
+        free(closures[i].taken);
+    }
+    free(closures);
+    closures = NULL;
+    closure_count = 0;
+}
+
+static Closure *closure_of(Gen *gen, const FnDecl *fn) {
+    int index = (int)(fn - gen->program->fns);
+    return index >= 0 && index < closure_count ? &closures[index] : NULL;
+}
+
+/* where fn(...) { } is written: the variables it can take */
+static void remember_scope(Gen *gen, const FnDecl *fn) {
+    Closure *closure = closure_of(gen, fn);
+    if (closure == NULL || fn == gen->anon_fn) return;
+    const Closure *outer = gen->anon_fn != NULL ? closure_of(gen, gen->anon_fn) : NULL;
+    int outer_count = outer != NULL ? outer->seen_count : 0;
+    Local *seen = malloc(sizeof(Local) * (size_t)(outer_count + gen->local_count + 1));
+    if (seen == NULL) return;
+    int count = 0;
+    for (int i = 0; i < outer_count; i++) seen[count++] = outer->seen[i];
+    for (int i = 0; i < gen->local_count; i++) seen[count++] = gen->locals[i];
+    free(closure->seen);
+    closure->seen = seen;
+    closure->seen_count = count;
+    closure->from_parent = outer_count;
+    closure->parent = gen->anon_fn != NULL ? (int)(gen->anon_fn - gen->program->fns) : -1;
+}
+
+/* The closure takes name, and so does the fn it is written in, when the name comes from further out. */
+static const Local *take(Closure *closure, Token name) {
+    for (int i = 0; i < closure->taken_count; i++) {
+        if (same_name(closure->taken[i].name, name)) return &closure->taken[i];
+    }
+    for (int i = closure->seen_count - 1; i >= 0; i--) {
+        if (!same_name(closure->seen[i].name, name)) continue;
+        if (i < closure->from_parent && closure->parent >= 0 && closure->parent < closure_count) {
+            take(&closures[closure->parent], name);
+        }
+        Local *taken = realloc(closure->taken, sizeof(Local) * (size_t)(closure->taken_count + 1));
+        if (taken == NULL) return NULL;
+        closure->taken = taken;
+        Local *local = &taken[closure->taken_count++];
+        *local = closure->seen[i];
+        local->name = name;
+        local->is_var = 0;
+        local->is_captured = 1;
+        return local;
+    }
+    return NULL;
+}
+
+/* A name the fn(...) { } being checked takes from outside, or NULL. */
+static const Local *taken_from_outside(Gen *gen, Token name) {
+    if (gen->anon_fn == NULL) return NULL;
+    Closure *closure = closure_of(gen, gen->anon_fn);
+    if (closure == NULL) return NULL;
+    return take(closure, name);
+}
+
 static Type *infer_result = NULL;
 static char *infer_state = NULL;   /* 0 not yet, 1 being worked out, 2 known, 3 known from a return already seen */
 static int infer_current = -1;     /* the function being worked out */
@@ -1712,6 +1797,9 @@ static int returns_value(const Block *block) {
         if (stmt->kind == STMT_RETURN && stmt->value != NULL) return 1;
         if (returns_value(&stmt->body)) return 1;
         if (stmt->has_else && returns_value(&stmt->else_body)) return 1;
+        for (int a = 0; a < stmt->arm_count; a++) {
+            if (returns_value(&stmt->arms[a].body)) return 1;
+        }
     }
     return 0;
 }
@@ -1755,6 +1843,7 @@ static Type fn_result(Gen *gen, const FnDecl *fn) {
     gen->catch_root = NULL;
     gen->return_type = TYPE_INFER;
     gen->in_anon = fn->is_anon;
+    gen->anon_fn = fn->is_anon ? fn : NULL;
     int outer = infer_current;
     infer_current = index;
 
@@ -1856,6 +1945,11 @@ static int struct_method(Gen *gen, Expr *expr, Type object) {
     return 1;
 }
 
+static void emit_where(Gen *gen, int line);
+static void emit_source_of_call(Gen *gen, const Expr *call);
+static void emit_check_equal(Gen *gen, const Expr *call);
+static int mark_equality(Gen *gen, int line, Type type);
+
 static Type check_call(Gen *gen, const Expr *expr) {
     int line = expr->token.line;
     Token name = expr->left->token;
@@ -1879,12 +1973,17 @@ static Type check_call(Gen *gen, const Expr *expr) {
         return TYPE_ERROR;
     }
 
-    Local *local = find_local(gen, name);
+    const Local *local = find_local(gen, name);
+    if (local == NULL) local = taken_from_outside(gen, name);
     if (local != NULL) {
         if (local->type == TYPE_ERROR) return TYPE_ERROR;   /* already reported where it was made */
         if (is_fn(local->type)) return check_value_call(gen, expr, local->type);
         error(gen, line, "'%s' is %s, not a function", text(name, 0), type_name(local->type));
         return TYPE_ERROR;
+    }
+    if (find_fn(gen, name) != NULL && find_fn(gen, name)->is_anon) {
+        /* fn() { ... }() */
+        return check_value_call(gen, expr, check_expr(gen, expr->left));
     }
 
     if (has_named(expr) && (token_is(name, "input") || token_is(name, "print")) && find_fn(gen, name) == NULL) {
@@ -1909,6 +2008,40 @@ static Type check_call(Gen *gen, const Expr *expr) {
     if (token_is(name, "error") && find_fn(gen, name) == NULL) {
         error(gen, line, "error(...) only works in 'return error(...)'%s%s", "", "");
         return TYPE_ERROR;
+    }
+
+    if ((token_is(name, "check") || token_is(name, "check_equal")) && find_fn(gen, name) == NULL) {
+        int equal = token_is(name, "check_equal");
+        if (!gen->in_test) {
+            error(gen, line, "%s only works inside a test \"...\" { }%s", equal ? "check_equal" : "check", "");
+            return TYPE_ERROR;
+        }
+        if (has_named(expr) || expr->arg_count != (equal ? 2 : 1)) {
+            error(gen, line, "%s%s", equal ? "check_equal takes two values: what you got and what you expected"
+                                           : "check takes one bool, like check(total == 10)", "");
+            return TYPE_ERROR;
+        }
+        if (!equal) {
+            Type type = check_expr(gen, expr->args[0]);
+            if (type != TYPE_ERROR && type != TYPE_BOOL) {
+                error(gen, line, "check needs a bool but got %s%s", type_name(type), "");
+                return TYPE_ERROR;
+            }
+            return TYPE_VOID;
+        }
+        Type got = check_expr(gen, expr->args[0]);
+        Type want = check_expr(gen, expr->args[1]);
+        if (got == TYPE_ERROR || want == TYPE_ERROR) return TYPE_ERROR;
+        if (!assignable(got, want) && !assignable(want, got)) {
+            error(gen, line, "check_equal compares two values of the same type, got %s and %s", type_name(got), type_name(want));
+            return TYPE_ERROR;
+        }
+        if (got == TYPE_VOID || is_res(got) || is_fn(got)) {
+            error(gen, line, "check_equal can't compare %s%s", type_name(got), "");
+            return TYPE_ERROR;
+        }
+        if (!mark_equality(gen, line, assignable(got, want) ? got : want)) return TYPE_ERROR;
+        return TYPE_VOID;
     }
 
     if (token_is(name, "print")) {
@@ -2035,10 +2168,15 @@ static Type check_exact(Gen *gen, const Expr *expr) {
                 info_value(expr->token, local->type, local->is_var ? "var " : "");
                 return local->type;
             }
+            const Local *outside = taken_from_outside(gen, expr->token);
+            if (outside != NULL) return outside->type;
             const FnDecl *fn = find_fn(gen, expr->token);
             if (fn != NULL) {
                 if (!fn->is_anon) info_fn(gen, written_at(expr), fn);
                 if (fn->is_const) return fn_result(gen, fn);
+                if (fn->is_anon) remember_scope(gen, fn);
+                Closure *closure = closure_of(gen, fn);
+                if (closure != NULL) closure->used_as_value = 1;
                 return type_of_fn(gen, fn);
             }
             if (token_is(expr->token, "print") || token_is(expr->token, "input")) {
@@ -2098,13 +2236,19 @@ static Type check_exact(Gen *gen, const Expr *expr) {
                               type_name(is_boxed(left) ? left : right), "");
                         return TYPE_ERROR;
                     }
+                    /* xs == []: is it empty */
+                    if ((is_list(left) && right == TYPE_EMPTY_LIST) || (left == TYPE_EMPTY_LIST && is_list(right)) ||
+                        (is_map(left) && right == TYPE_EMPTY_MAP) || (left == TYPE_EMPTY_MAP && is_map(right)) ||
+                        (left == TYPE_EMPTY_LIST && right == TYPE_EMPTY_LIST) || (left == TYPE_EMPTY_MAP && right == TYPE_EMPTY_MAP)) {
+                        return TYPE_BOOL;
+                    }
                     if (left != right) {
                         error(gen, line, "cannot compare %s with %s", type_name(left), type_name(right));
                         return TYPE_ERROR;
                     }
-                    if (is_struct(left) || is_list(left) || left == TYPE_EMPTY_LIST || is_map(left) || left == TYPE_EMPTY_MAP) {
-                        error(gen, line, "cannot compare %s with == yet%s", type_name(left), "");
-                        return TYPE_ERROR;
+                    if (is_struct(left) || is_list(left) || is_map(left) || is_fn(left)) {
+                        /* item by item, field by field: see emit_equality */
+                        if (!mark_equality(gen, line, left)) return TYPE_ERROR;
                     }
                     return TYPE_BOOL;
                 case TOKEN_LESS:
@@ -2484,11 +2628,10 @@ static void emit_value(Gen *gen, const Expr *expr, Type wanted);
 
 static void emit_value_call(Gen *gen, const Expr *expr, Type type) {
     const FnType *fn = fn_of(type);
-    fprintf(gen->out, "(");
+    fprintf(gen->out, "callfn_%d(", type - TYPE_FN);
     emit_expr(gen, expr->left);
-    fprintf(gen->out, ")(");
     for (int i = 0; i < expr->arg_count; i++) {
-        if (i > 0) fprintf(gen->out, ", ");
+        fprintf(gen->out, ", ");
         emit_value(gen, expr->args[i], i < fn->param_count ? fn->params[i] : TYPE_ERROR);
     }
     fprintf(gen->out, ")");
@@ -2504,7 +2647,8 @@ static void emit_call(Gen *gen, const Expr *expr) {
             emit_value_call(gen, expr, type);
             return;
         }
-    } else if (expr->left->kind != EXPR_NAME || find_local(gen, name) != NULL) {
+    } else if (expr->left->kind != EXPR_NAME || find_local(gen, name) != NULL || taken_from_outside(gen, name) != NULL ||
+               (find_fn(gen, name) != NULL && find_fn(gen, name)->is_anon)) {
         emit_value_call(gen, expr, check_expr(gen, expr->left));
         return;
     }
@@ -2588,6 +2732,21 @@ static void emit_call(Gen *gen, const Expr *expr) {
             fprintf(gen->out, "\"\"");
         }
         fprintf(gen->out, ")");
+        return;
+    }
+
+    if (token_is(name, "check") && find_fn(gen, name) == NULL) {
+        fprintf(gen->out, "jabu_check(");
+        emit_expr(gen, expr->args[0]);
+        fprintf(gen->out, ", ");
+        emit_where(gen, expr->token.line);
+        fprintf(gen->out, ", ");
+        emit_source_of_call(gen, expr);
+        fprintf(gen->out, ")");
+        return;
+    }
+    if (token_is(name, "check_equal") && find_fn(gen, name) == NULL) {
+        error(gen, expr->token.line, "check_equal goes on a line of its own%s%s", "", "");
         return;
     }
 
@@ -2823,9 +2982,32 @@ static void emit_expr(Gen *gen, const Expr *expr) {
             fprintf(gen->out, ")");
             break;
         case EXPR_NAME:
-            if (find_local(gen, expr->token) == NULL && find_fn(gen, expr->token) != NULL) {
-                fprintf(gen->out, "%s%s%s", find_fn(gen, expr->token)->is_extern ? "jabu_" : "f_", c_name(expr->token, 0),
-                        find_fn(gen, expr->token)->is_const ? "()" : "");
+            if (find_local(gen, expr->token) == NULL && taken_from_outside(gen, expr->token) == NULL &&
+                find_fn(gen, expr->token) != NULL) {
+                const FnDecl *fn = find_fn(gen, expr->token);
+                if (fn->is_const) {
+                    fprintf(gen->out, "f_%s()", c_name(expr->token, 0));
+                } else if (fn->is_anon) {
+                    /* fn(...) { }: the function and a copy of what it takes from outside */
+                    const Closure *closure = closure_of(gen, fn);
+                    fprintf(gen->out, "((fn%d){ f_%s, ", type_of_fn(gen, fn) - TYPE_FN, c_name(fn->name, 0));
+                    if (closure == NULL || closure->taken_count == 0) {
+                        fprintf(gen->out, "NULL");
+                    } else {
+                        fprintf(gen->out, "mkenv_%d(", (int)(fn - gen->program->fns));
+                        for (int i = 0; i < closure->taken_count; i++) {
+                            Expr name = { 0 };
+                            name.kind = EXPR_NAME;
+                            name.token = closure->taken[i].name;
+                            if (i > 0) fprintf(gen->out, ", ");
+                            emit_value(gen, &name, closure->taken[i].type);
+                        }
+                        fprintf(gen->out, ")");
+                    }
+                    fprintf(gen->out, " })");
+                } else {
+                    fprintf(gen->out, "((fn%d){ fv_%s, NULL })", type_of_fn(gen, fn) - TYPE_FN, c_name(fn->name, 0));
+                }
             } else {
                 fprintf(gen->out, "v_%s", text(expr->token, 0));
             }
@@ -2855,11 +3037,32 @@ static void emit_expr(Gen *gen, const Expr *expr) {
             }
             if (expr->token.kind == TOKEN_EQUAL_EQUAL || expr->token.kind == TOKEN_BANG_EQUAL) {
                 Type left = check_expr(gen, expr->left);
+                Type right = check_expr(gen, expr->right);
                 const Expr *optional = left == TYPE_NONE ? expr->right : expr->left;
                 if (left == TYPE_NONE || is_opt(left)) {
                     fprintf(gen->out, expr->token.kind == TOKEN_EQUAL_EQUAL ? "(!(" : "((");
                     emit_expr(gen, optional);
                     fprintf(gen->out, ").has)");
+                    break;
+                }
+                const char *op = expr->token.kind == TOKEN_EQUAL_EQUAL ? "" : "!";
+                if (left == TYPE_EMPTY_LIST || left == TYPE_EMPTY_MAP || right == TYPE_EMPTY_LIST || right == TYPE_EMPTY_MAP) {
+                    int both = (left == TYPE_EMPTY_LIST || left == TYPE_EMPTY_MAP) && (right == TYPE_EMPTY_LIST || right == TYPE_EMPTY_MAP);
+                    if (both) {
+                        fprintf(gen->out, "%s", *op ? "false" : "true");
+                    } else {
+                        fprintf(gen->out, "%s((", op);
+                        emit_expr(gen, left == TYPE_EMPTY_LIST || left == TYPE_EMPTY_MAP ? expr->right : expr->left);
+                        fprintf(gen->out, ").length == 0)");
+                    }
+                    break;
+                }
+                if (is_struct(left) || is_list(left) || is_map(left) || is_fn(left)) {
+                    fprintf(gen->out, "%seq_%d(", op, left);
+                    emit_expr(gen, expr->left);
+                    fprintf(gen->out, ", ");
+                    emit_expr(gen, expr->right);
+                    fprintf(gen->out, ")");
                     break;
                 }
             }
@@ -3011,6 +3214,7 @@ static void emit_stmt(Gen *gen, const Stmt *stmt) {
         case STMT_ASSIGN:
         case STMT_RETURN:
         case STMT_IF:
+        case STMT_MATCH:
             hoist(gen, stmt->value, !(stmt->kind == STMT_EXPR));
             break;
         case STMT_EXPR:
@@ -3033,8 +3237,13 @@ static void emit_stmt(Gen *gen, const Stmt *stmt) {
     gen->catch_root = catch_base;
 }
 
+static void emit_match(Gen *gen, const Stmt *stmt);
+
 static void emit_stmt_inner(Gen *gen, const Stmt *stmt) {
     switch (stmt->kind) {
+        case STMT_MATCH:
+            emit_match(gen, stmt);
+            break;
         case STMT_LET: {
             Type type = check_expr(gen, stmt->value);
             if (type == TYPE_VOID) {
@@ -3093,9 +3302,12 @@ static void emit_stmt_inner(Gen *gen, const Stmt *stmt) {
                 break;
             }
 
-            Local *local = find_local(gen, stmt->name);
+            const Local *local = find_local(gen, stmt->name);
+            if (local == NULL) local = taken_from_outside(gen, stmt->name);
             Type type = check_expr(gen, stmt->value);
-            if (local == NULL) {
+            if (local != NULL && local->is_captured) {
+                error(gen, stmt->line, "'%s' comes from outside this fn: inside it, it is a copy and can't change. Return the new value instead%s", text(stmt->name, 0), "");
+            } else if (local == NULL) {
                 const FnDecl *named = find_fn(gen, stmt->name);
                 if (named != NULL && named->is_const) {
                     error(gen, stmt->line, "'%s' is a const and can't change: use a 'var' inside the function%s", text(stmt->name, 0), "");
@@ -3118,6 +3330,13 @@ static void emit_stmt_inner(Gen *gen, const Stmt *stmt) {
             Type type = check_expr(gen, stmt->value);
             if (is_res(type)) {
                 error(gen, stmt->line, "this can fail: handle the error with '?' or 'catch'%s%s", "", "");
+            }
+            const Expr *call = stmt->value;
+            if (type != TYPE_ERROR && call->kind == EXPR_CALL && call->left->kind == EXPR_NAME &&
+                token_is(call->left->token, "check_equal") && find_fn(gen, call->left->token) == NULL &&
+                find_local(gen, call->left->token) == NULL) {
+                emit_check_equal(gen, call);
+                break;
             }
             if (stmt->value->kind == EXPR_TRY || stmt->value->kind == EXPR_CATCH) break; /* already computed */
             indent(gen);
@@ -3440,11 +3659,14 @@ static void emit_block(Gen *gen, const Block *block) {
 static void emit_signature(Gen *gen, const FnDecl *fn) {
     Type ret = fn_result(gen, fn);
     fprintf(gen->out, "static %s f_%s(", c_type(ret), c_name(fn->name, 0));
-    if (fn->param_count == 0) {
+    if (fn->is_anon) {
+        /* what it took from outside: see emit_closures */
+        fprintf(gen->out, "void *env_");
+    } else if (fn->param_count == 0) {
         fprintf(gen->out, "void");
     }
     for (int i = 0; i < fn->param_count; i++) {
-        if (i > 0) fprintf(gen->out, ", ");
+        if (i > 0 || fn->is_anon) fprintf(gen->out, ", ");
         Type type = type_from_token(gen, fn->params[i].type);
         fprintf(gen->out, "%s v_%s", c_type(type), text(fn->params[i].name, 0));
     }
@@ -3770,6 +3992,88 @@ static void write_copy_of(Gen *gen, Type type, const char *value) {
         fprintf(gen->out, "%s(%s)", copy_func(type), value);
     } else {
         fprintf(gen->out, "%s", value);
+    }
+}
+
+/* == on lists, maps and structs: one eq_<type> function for each type compared, and for
+   the types inside it. Maps are equal with the same keys and values, in any order. */
+static Type equality_types[512];
+static int equality_count = 0;
+
+static int mark_equality(Gen *gen, int line, Type type) {
+    type = choice_base(type);
+    if (!(is_struct(type) || is_list(type) || is_map(type) || is_opt(type) || is_fn(type))) return 1;
+    for (int i = 0; i < equality_count; i++) {
+        if (equality_types[i] == type) return 1;
+    }
+    if (equality_count == 512) {
+        error(gen, line, "too many kinds of values compared with ==%s%s", "", "");
+        return 0;
+    }
+    equality_types[equality_count++] = type;
+    if (is_fn(type)) return 1;
+    if (is_list(type)) return mark_equality(gen, line, elem_of(type));
+    if (is_opt(type)) return mark_equality(gen, line, inner_of(type));
+    if (is_map(type)) return mark_equality(gen, line, value_of(type));
+    const StructDecl *decl = &current_program->structs[type - TYPE_STRUCT];
+    for (int f = 0; f < decl->field_count; f++) {
+        if (!mark_equality(gen, line, type_from_token(gen, decl->fields[f].type))) return 0;
+    }
+    return 1;
+}
+
+/* a and b are C expressions of the same Jabu type */
+static void write_equal(Gen *gen, Type type, const char *a, const char *b) {
+    type = choice_base(type);
+    if (type == TYPE_STR) {
+        fprintf(gen->out, "(strcmp(%s, %s) == 0)", a, b);
+    } else if (is_struct(type) || is_list(type) || is_map(type) || is_opt(type) || is_fn(type)) {
+        fprintf(gen->out, "eq_%d(%s, %s)", type, a, b);
+    } else if (is_boxed(type)) {
+        fprintf(gen->out, "(strcmp(jabu_any_text(%s, 1), jabu_any_text(%s, 1)) == 0)", a, b);
+    } else if (is_fn(type)) {
+        fprintf(gen->out, "(%s.call == %s.call && %s.env == %s.env)", a, b, a, b);
+    } else {
+        fprintf(gen->out, "(%s == %s)", a, b);
+    }
+}
+
+static void emit_equality(Gen *gen) {
+    FILE *out = gen->out;
+    for (int i = 0; i < equality_count; i++) {
+        Type type = equality_types[i];
+        fprintf(out, "static bool eq_%d(%s a, %s b);\n", type, c_type(type), c_type(type));
+    }
+    for (int i = 0; i < equality_count; i++) {
+        Type type = equality_types[i];
+        fprintf(out, "static bool eq_%d(%s a, %s b) {\n", type, c_type(type), c_type(type));
+        if (is_list(type)) {
+            fprintf(out, "    if (a.length != b.length) return false;\n    for (int64_t i = 0; i < a.length; i++) {\n        if (!");
+            write_equal(gen, elem_of(type), "a.items[i]", "b.items[i]");
+            fprintf(out, ") return false;\n    }\n    return true;\n}\n\n");
+        } else if (is_map(type)) {
+            fprintf(out, "    if (a.length != b.length) return false;\n    for (int64_t i = 0; i < a.length; i++) {\n"
+                         "        int64_t j = find_%s(b, a.keys[i]);\n        if (j < 0 || !", c_type(type));
+            write_equal(gen, value_of(type), "a.values[i]", "b.values[j]");
+            fprintf(out, ") return false;\n    }\n    return true;\n}\n\n");
+        } else if (is_fn(type)) {
+            fprintf(out, "    return a.call == b.call && a.env == b.env;\n}\n\n");
+        } else if (is_opt(type)) {
+            fprintf(out, "    if (a.has != b.has) return false;\n    return !a.has || ");
+            write_equal(gen, inner_of(type), "a.value", "b.value");
+            fprintf(out, ";\n}\n\n");
+        } else {
+            const StructDecl *decl = &current_program->structs[type - TYPE_STRUCT];
+            fprintf(out, "    return true");
+            for (int f = 0; f < decl->field_count; f++) {
+                char a[300], b[300];
+                snprintf(a, sizeof(a), "a.m_%s", text(decl->fields[f].name, 0));
+                snprintf(b, sizeof(b), "b.m_%s", text(decl->fields[f].name, 1));
+                fprintf(out, " && ");
+                write_equal(gen, type_from_token(gen, decl->fields[f].type), a, b);
+            }
+            fprintf(out, ";\n}\n\n");
+        }
     }
 }
 
@@ -4324,6 +4628,7 @@ static void fill_anon_block(Gen *gen, const Block *block, const FnDecl *owner) {
         fill_anon_expr(gen, stmt->to, owner);
         fill_anon_block(gen, &stmt->body, owner);
         fill_anon_block(gen, &stmt->else_body, owner);
+        for (int a = 0; a < stmt->arm_count; a++) fill_anon_block(gen, &stmt->arms[a].body, owner);
     }
 }
 
@@ -4352,6 +4657,367 @@ static int fill_anon_types(Gen *gen) {
         }
     }
     return ok;
+}
+
+/* ---- match ---- */
+
+/* "get", 1, -1, true: the C of a fixed value, and whether it fits the type of the match */
+static int pattern_fits(Gen *gen, Token pattern, Type type, int line) {
+    Type base = choice_base(type);
+    Type kind = pattern.kind == TOKEN_STRING ? TYPE_STR : pattern.kind == TOKEN_INT ? TYPE_INT : TYPE_BOOL;
+    if (kind != base) {
+        error(gen, line, "%s doesn't fit this match on %s", text(pattern, 0), type_name(base));
+        return 0;
+    }
+    if (is_choice(type)) {
+        Token value = pattern;
+        if (kind == TYPE_STR) value = (Token){ TOKEN_STRING, pattern.start + 1, pattern.length - 2, pattern.line };
+        if (!choice_has(type, value)) {
+            error(gen, line, "%s is not one of %s", text(pattern, 0), type_name(type));
+            return 0;
+        }
+    }
+    if (kind == TYPE_STR && memchr(pattern.start, '{', (size_t)pattern.length) != NULL) {
+        error(gen, line, "a value in a match is plain text, without {}: %s%s", text(pattern, 0), "");
+        return 0;
+    }
+    return 1;
+}
+
+static int same_pattern(Token a, Token b) {
+    if (a.kind == TOKEN_INT && b.kind == TOKEN_INT) return strtoll(a.start, NULL, 10) == strtoll(b.start, NULL, 10);
+    return a.length == b.length && memcmp(a.start, b.start, (size_t)a.length) == 0;
+}
+
+/* match value { int => ..., "get", "post" => ..., else => ... }
+   With int | str or any, each line takes types, and with one type and a name, the name has that
+   type inside the line. Otherwise each line takes fixed values. Without else, every option must
+   have a line: every type of int | str, every value of "get" | "post", true and false. */
+static void emit_match(Gen *gen, const Stmt *stmt) {
+    int line = stmt->line;
+    Type type = check_expr(gen, stmt->value);
+    Type exact = gen->last_expr == stmt->value ? gen->last_exact : type;
+    if (type == TYPE_ERROR) return;
+    int boxed = is_boxed(type);
+    if (!boxed && type != TYPE_INT && type != TYPE_STR && type != TYPE_BOOL) {
+        error(gen, line, "match works with int, str, bool, fixed values like \"get\" | \"post\", and types with '|' or any, got %s%s",
+              type_name(type), "");
+        return;
+    }
+
+    int has_else = 0;
+    for (int a = 0; a < stmt->arm_count; a++) {
+        const MatchArm *arm = &stmt->arms[a];
+        if (arm->is_else) {
+            if (a != stmt->arm_count - 1) {
+                error(gen, arm->line, "'else =>' goes last in the match%s%s", "", "");
+                return;
+            }
+            has_else = 1;
+            continue;
+        }
+        for (int p = 0; p < arm->pattern_count; p++) {
+            Token pattern = arm->patterns[p];
+            if (boxed) {
+                if (pattern.kind != TOKEN_IDENT) {
+                    error(gen, arm->line, "this match is on %s: each line takes a type, like int =>%s", type_name(type), "");
+                    return;
+                }
+                Type wanted = type_from_token(gen, pattern);
+                if (wanted == TYPE_ERROR) return;
+                if (is_union(type) && !union_has(type, wanted)) {
+                    error(gen, arm->line, "this is %s, so it is never %s", type_name(type), type_name(wanted));
+                    return;
+                }
+            } else {
+                if (pattern.kind == TOKEN_IDENT) {
+                    error(gen, arm->line, "this match is on %s: each line takes a value, like 1, \"get\" or true, or else%s", type_name(type), "");
+                    return;
+                }
+                if (!pattern_fits(gen, pattern, exact, arm->line)) return;
+            }
+            for (int b = 0; b <= a; b++) {
+                for (int q = 0; q < (b == a ? p : stmt->arms[b].pattern_count); q++) {
+                    Token other = stmt->arms[b].patterns[q];
+                    int same = boxed ? type_from_token(gen, other) == type_from_token(gen, pattern) : same_pattern(other, pattern);
+                    if (same) {
+                        error(gen, arm->line, "%s already has a line in this match%s", text(pattern, 0), "");
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!has_else) {
+        /* what is left without a line */
+        char missing[200] = "";
+        size_t length = 0;
+        if (type == TYPE_ANY) {
+            error(gen, line, "a match on any needs an 'else =>': any can be anything%s%s", "", "");
+            return;
+        }
+        int options = is_union(type) ? union_types[type - TYPE_UNION].count
+                    : is_choice(exact) ? choice_types[exact - TYPE_CHOICE].count
+                    : type == TYPE_BOOL ? 2 : -1;
+        if (options < 0) {
+            error(gen, line, "a match on %s needs an 'else =>' for the other values%s", type_name(type), "");
+            return;
+        }
+        for (int o = 0; o < options; o++) {
+            int covered = 0;
+            Token value = { TOKEN_IDENT, "", 0, line };
+            char shown[100];
+            if (is_union(type)) {
+                Type member = union_types[type - TYPE_UNION].members[o];
+                snprintf(shown, sizeof(shown), "%s", type_name(member));
+                for (int a = 0; a < stmt->arm_count; a++) {
+                    for (int p = 0; p < stmt->arms[a].pattern_count; p++) {
+                        covered |= type_from_token(gen, stmt->arms[a].patterns[p]) == member;
+                    }
+                }
+            } else {
+                if (is_choice(exact)) {
+                    const ChoiceType *c = &choice_types[exact - TYPE_CHOICE];
+                    value = c->values[o];
+                    const char *quote = c->base == TYPE_STR ? "\"" : "";
+                    snprintf(shown, sizeof(shown), "%s%.*s%s", quote, value.length, value.start, quote);
+                } else {
+                    snprintf(shown, sizeof(shown), "%s", o == 0 ? "true" : "false");
+                }
+                for (int a = 0; a < stmt->arm_count; a++) {
+                    for (int p = 0; p < stmt->arms[a].pattern_count; p++) {
+                        Token pattern = stmt->arms[a].patterns[p];
+                        if (is_choice(exact)) {
+                            Token inside = pattern;
+                            if (pattern.kind == TOKEN_STRING) inside = (Token){ TOKEN_STRING, pattern.start + 1, pattern.length - 2, line };
+                            covered |= same_value(choice_base(exact), inside, value);
+                        } else {
+                            covered |= token_is(pattern, shown);
+                        }
+                    }
+                }
+            }
+            if (!covered && length + strlen(shown) + 3 < sizeof(missing)) {
+                length += (size_t)snprintf(missing + length, sizeof(missing) - length, "%s%s", length > 0 ? ", " : "", shown);
+            }
+        }
+        if (length > 0) {
+            error(gen, line, "this match has no line for %s: add one, or an 'else =>'%s", missing, "");
+            return;
+        }
+    }
+
+    int id = gen->temp_count++;
+    indent(gen);
+    fprintf(gen->out, "{\n");
+    gen->depth++;
+    indent(gen);
+    fprintf(gen->out, "%s const match_%d = ", c_type(type), id);
+    emit_expr(gen, stmt->value);
+    fprintf(gen->out, ";\n");
+    const Local *named = stmt->value->kind == EXPR_NAME ? find_local(gen, stmt->value->token) : NULL;
+
+    for (int a = 0; a < stmt->arm_count; a++) {
+        const MatchArm *arm = &stmt->arms[a];
+        indent(gen);
+        if (arm->is_else) {
+            fprintf(gen->out, "%s{\n", a > 0 ? "else " : "");
+        } else {
+            fprintf(gen->out, "%sif (", a > 0 ? "else " : "");
+            for (int p = 0; p < arm->pattern_count; p++) {
+                Token pattern = arm->patterns[p];
+                if (p > 0) fprintf(gen->out, " || ");
+                if (boxed) {
+                    fprintf(gen->out, "match_%d.tag == %d", id, type_from_token(gen, pattern));
+                } else if (pattern.kind == TOKEN_STRING) {
+                    fprintf(gen->out, "strcmp(match_%d, %.*s) == 0", id, pattern.length, pattern.start);
+                } else if (pattern.kind == TOKEN_INT) {
+                    fprintf(gen->out, "match_%d == INT64_C(%.*s)", id, pattern.length, pattern.start);
+                } else {
+                    fprintf(gen->out, "match_%d == %.*s", id, pattern.length, pattern.start);
+                }
+            }
+            fprintf(gen->out, ") {\n");
+        }
+        gen->depth++;
+        if (boxed && named != NULL && !arm->is_else && arm->pattern_count == 1) {
+            /* int => ...: inside, the name is the int */
+            Token name = stmt->value->token;
+            Type inside = type_from_token(gen, arm->patterns[0]);
+            indent(gen);
+            fprintf(gen->out, "%s const v_%s = *(%s *)match_%d.p;\n", c_type(inside), text(name, 0), c_type(inside), id);
+            declare(gen, name, inside, 0);
+        }
+        gen->depth--;
+        emit_block(gen, &arm->body);
+        drop_locals(gen, gen->depth + 1);
+        indent(gen);
+        fprintf(gen->out, "}\n");
+    }
+    gen->depth--;
+    indent(gen);
+    fprintf(gen->out, "}\n");
+}
+
+/* ---- jabu test ---- */
+
+static int test_mode = 0;
+
+void codegen_test_mode(int on) {
+    test_mode = on;
+}
+
+/* A C string with the text as it is: quotes and backslashes escaped, no line breaks. */
+static void emit_test_text(Gen *gen, const char *start, size_t length) {
+    fputc('"', gen->out);
+    for (size_t i = 0; i < length; i++) {
+        char c = start[i];
+        if (c == '"' || c == '\\') fputc('\\', gen->out);
+        if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        if (c == '?' && i + 1 < length && start[i + 1] == '?') {
+            fputs("?\\", gen->out);   /* no trigraphs */
+        }
+        fputc(c, gen->out);
+    }
+    fputc('"', gen->out);
+}
+
+/* "tests/soma_test.jabu:12" */
+static void emit_where(Gen *gen, int line) {
+    char where[600];
+    int length = snprintf(where, sizeof(where), "%s:%d", gen->path != NULL ? gen->path : "?", line);
+    if (length < 0) length = 0;
+    if (length >= (int)sizeof(where)) length = (int)sizeof(where) - 1;
+    emit_test_text(gen, where, (size_t)length);
+}
+
+/* The code of check(...) as written, to show what failed. */
+static void emit_source_of_call(Gen *gen, const Expr *call) {
+    const char *start = call->left->token.start;
+    const char *p = start + call->left->token.length;
+    while (*p == ' ' || *p == '\t') p++;
+    int depth = 0;
+    const char *end = p;
+    for (; *end != '\0'; end++) {
+        if (*end == '"') {
+            for (end++; *end != '\0' && *end != '"'; end++) {
+                if (*end == '\\' && end[1] != '\0') end++;
+            }
+            if (*end == '\0') break;
+            continue;
+        }
+        if (*end == '(') depth++;
+        if (*end == ')' && --depth == 0) {
+            end++;
+            break;
+        }
+    }
+    size_t length = (size_t)(end - start);
+    if (length > 200) length = 200;
+    emit_test_text(gen, start, length);
+}
+
+/* check_equal(got, expected): both are computed once, then compared like == does. */
+static void emit_check_equal(Gen *gen, const Expr *call) {
+    int line = call->token.line;
+    Type got_type = check_expr(gen, call->args[0]);
+    Type want_type = check_expr(gen, call->args[1]);
+    Type type = assignable(got_type, want_type) ? got_type : want_type;
+    if (type == TYPE_EMPTY_LIST || type == TYPE_EMPTY_MAP || type == TYPE_NONE) type = got_type == type ? want_type : got_type;
+    int nothing = type == TYPE_EMPTY_LIST || type == TYPE_EMPTY_MAP || type == TYPE_NONE;
+    static const char got_text[] = "__check_got";
+    static const char want_text[] = "__check_want";
+    Token got_name = { TOKEN_IDENT, got_text, (int)sizeof(got_text) - 1, line };
+    Token want_name = { TOKEN_IDENT, want_text, (int)sizeof(want_text) - 1, line };
+
+    indent(gen);
+    fprintf(gen->out, "{\n");
+    gen->depth++;
+    indent(gen);
+    fprintf(gen->out, "%s v___check_got = ", c_type(type));
+    emit_value(gen, call->args[0], type);
+    fprintf(gen->out, ";\n");
+    indent(gen);
+    fprintf(gen->out, "%s v___check_want = ", c_type(type));
+    emit_value(gen, call->args[1], type);
+    fprintf(gen->out, ";\n");
+    declare(gen, got_name, type, 0);
+    declare(gen, want_name, type, 0);
+
+    Expr got = { 0 };
+    got.kind = EXPR_NAME;
+    got.token = got_name;
+    Expr want = got;
+    want.token = want_name;
+    indent(gen);
+    fprintf(gen->out, "if (!(");
+    if (nothing) {
+        fprintf(gen->out, "true");
+    } else {
+        write_equal(gen, type, "v___check_got", "v___check_want");
+    }
+    fprintf(gen->out, ")) jabu_check_failed(");
+    emit_where(gen, line);
+    /* texts go in quotes, so "1" and 1 or a space at the end show up */
+    const char *quote = type == TYPE_STR ? "\"\\\"\"" : "\"\"";
+    fprintf(gen->out, ", jabu_concat_n(8, \"expected \", %s, ", quote);
+    emit_to_text(gen, &want, type);
+    fprintf(gen->out, ", %s, \", got \", %s, ", quote, quote);
+    emit_to_text(gen, &got, type);
+    fprintf(gen->out, ", %s));\n", quote);
+    drop_locals(gen, gen->depth);
+    gen->depth--;
+    indent(gen);
+    fprintf(gen->out, "}\n");
+}
+
+static int has_tests(const Program *program) {
+    for (int i = 0; i < program->fn_count; i++) {
+        if (program->fns[i].is_test) return 1;
+    }
+    return 0;
+}
+
+/* Functions as values: callfn_N calls one, fv_name wraps a named function, and env_I / mkenv_I
+   hold what a fn(...) { } took from outside. */
+static void emit_closures(Gen *gen) {
+    const Program *program = gen->program;
+    FILE *out = gen->out;
+    for (int i = 0; i < fn_type_count; i++) {
+        const FnType *fn = &fn_types[i];
+        fprintf(out, "static %s callfn_%d(fn%d f", c_type(fn->result), i, i);
+        for (int p = 0; p < fn->param_count; p++) fprintf(out, ", %s a%d", c_type(fn->params[p]), p);
+        fprintf(out, ") {\n    %sf.call(f.env", fn->result == TYPE_VOID ? "" : "return ");
+        for (int p = 0; p < fn->param_count; p++) fprintf(out, ", a%d", p);
+        fprintf(out, ");\n}\n");
+    }
+    for (int i = 0; i < program->fn_count && i < closure_count; i++) {
+        const FnDecl *fn = &program->fns[i];
+        const Closure *closure = &closures[i];
+        if (fn->is_anon) {
+            if (closure->taken_count == 0) continue;
+            fprintf(out, "struct env_%d {", i);
+            for (int t = 0; t < closure->taken_count; t++) fprintf(out, " %s c%d;", c_type(closure->taken[t].type), t);
+            fprintf(out, " };\nstatic void *mkenv_%d(", i);
+            for (int t = 0; t < closure->taken_count; t++) fprintf(out, "%s%s c%d", t > 0 ? ", " : "", c_type(closure->taken[t].type), t);
+            fprintf(out, ") {\n    struct env_%d *env = jabu_gc_alloc(sizeof(struct env_%d));\n", i, i);
+            for (int t = 0; t < closure->taken_count; t++) fprintf(out, "    env->c%d = c%d;\n", t, t);
+            fprintf(out, "    return env;\n}\n");
+            continue;
+        }
+        if (!closure->used_as_value || fn->is_const || fn->is_test) continue;
+        Type result = fn_result(gen, fn);
+        fprintf(out, "static %s fv_%s(void *env", c_type(result), c_name(fn->name, 0));
+        for (int p = 0; p < fn->param_count; p++) {
+            fprintf(out, ", %s a%d", c_type(type_from_token(gen, fn->params[p].type)), p);
+        }
+        fprintf(out, ") {\n    (void)env;\n    %s%s%s(", result == TYPE_VOID ? "" : "return ", fn->is_extern ? "jabu_" : "f_",
+                c_name(fn->name, 0));
+        for (int p = 0; p < fn->param_count; p++) fprintf(out, "%sa%d", p > 0 ? ", " : "", p);
+        fprintf(out, ");\n}\n");
+    }
+    fprintf(out, "\n");
 }
 
 /* timeout: int = 30. The default goes into each call that leaves it out, so it must be a fixed value. */
@@ -4403,14 +5069,23 @@ static void emit_functions(Gen *gen) {
     const Program *program = gen->program;
     FILE *out = gen->out;
 
-    for (int i = 0; i < program->fn_count; i++) {
+    /* The first time only checks. It skips the prototypes: working out what a fn(...) { } returns
+       needs the place where it is written, so that waits for the function around it. */
+    for (int i = 0; i < program->fn_count && !gen->first_pass; i++) {
         if (program->fns[i].is_extern) continue;
         emit_signature(gen, &program->fns[i]);
         fprintf(out, ";\n");
     }
     fprintf(out, "\n");
+    if (!gen->first_pass) emit_closures(gen);
 
-    for (int i = 0; i < program->fn_count; i++) {
+    /* A fn(...) { } inside another one comes before it in the list, but is written later: the outer
+       one must be checked first, to know what the inner one can take from it. */
+    int anon_count = 0;
+    for (int i = 0; i < program->fn_count; i++) anon_count += program->fns[i].is_anon;
+    int first_anon = program->fn_count - anon_count;
+    for (int order = 0; order < program->fn_count; order++) {
+        int i = order < first_anon ? order : program->fn_count - 1 - (order - first_anon);
         const FnDecl *fn = &program->fns[i];
         gen->path = fn->path;
         if (fn->is_extern) {
@@ -4432,7 +5107,9 @@ static void emit_functions(Gen *gen) {
         check_defaults(gen, fn);
         gen->return_type = fn_result(gen, fn);
         gen->in_anon = fn->is_anon;
-        if (!fn->is_anon) info_fn(gen, fn->name, fn);
+        gen->anon_fn = fn->is_anon ? fn : NULL;
+        gen->in_test = fn->is_test;
+        if (!fn->is_anon && !fn->is_test) info_fn(gen, fn->name, fn);
 
         emit_signature(gen, fn);
         fprintf(out, " {\n");
@@ -4440,6 +5117,21 @@ static void emit_functions(Gen *gen) {
         begin_scope(gen);
         for (int p = 0; p < fn->param_count; p++) {
             declare(gen, fn->params[p].name, type_from_token(gen, fn->params[p].type), 0);
+        }
+        const Closure *closure = fn->is_anon ? closure_of(gen, fn) : NULL;
+        if (closure != NULL && closure->taken_count > 0) {
+            /* the variables it took from outside, copied when the fn was made */
+            int index = (int)(fn - program->fns);
+            fprintf(out, "    struct env_%d *env = env_;\n", index);
+            int taken = closure->taken_count;
+            for (int t = 0; t < taken; t++) {
+                Local local = closure->taken[t];
+                fprintf(out, "    %s const v_%s = env->c%d;\n", c_type(local.type), text(local.name, 0), t);
+                declare(gen, local.name, local.type, 0);
+                gen->locals[gen->local_count - 1].is_captured = 1;
+            }
+        } else if (fn->is_anon) {
+            fprintf(out, "    (void)env_;\n");
         }
         gen->depth--;
         emit_block(gen, &fn->body);
@@ -4537,6 +5229,10 @@ int codegen_c(const Program *program, const char *path, FILE *out) {
 
     free(infer_result);
     free(infer_state);
+    free_closures();
+    closures = calloc((size_t)program->fn_count + 1, sizeof(Closure));
+    closure_count = closures != NULL ? program->fn_count : 0;
+    for (int i = 0; i < closure_count; i++) closures[i].parent = -1;
     infer_result = calloc((size_t)program->fn_count + 1, sizeof(Type));
     infer_state = calloc((size_t)program->fn_count + 1, 1);
 
@@ -4557,7 +5253,11 @@ int codegen_c(const Program *program, const char *path, FILE *out) {
 
     int check_only = out == NULL;
     gen.path = path;
-    if (main_fn == NULL && !check_only) {
+    if (test_mode && !has_tests(program)) {
+        error(&gen, 1, "this file has no test \"...\" { }%s%s", "", "");
+        return 0;
+    }
+    if (main_fn == NULL && !check_only && !test_mode) {
         error(&gen, 1, "the program needs a 'fn main()'%s%s", "", "");
         return 0;
     }
@@ -4567,6 +5267,7 @@ int codegen_c(const Program *program, const char *path, FILE *out) {
     }
 
     list_type_count = 0;
+    equality_count = 0;
     typed_list_count = 0;
     union_type_count = 0;
     choice_type_count = 0;
@@ -4593,7 +5294,9 @@ int codegen_c(const Program *program, const char *path, FILE *out) {
         return 0;
     }
     gen.out = sink;
+    gen.first_pass = 1;
     emit_functions(&gen);
+    gen.first_pass = 0;
     fclose(sink);
     gen.out = out;
     if (check_only) return !gen.had_error;
@@ -4646,12 +5349,23 @@ int codegen_c(const Program *program, const char *path, FILE *out) {
     }
     for (int i = 0; i < fn_type_count; i++) {
         const FnType *fn = &fn_types[i];
-        fprintf(out, "typedef %s (*fn%d)(", c_type(fn->result), i);
-        if (fn->param_count == 0) fprintf(out, "void");
-        for (int p = 0; p < fn->param_count; p++) {
-            fprintf(out, "%s%s", p > 0 ? ", " : "", c_type(fn->params[p]));
-        }
-        fprintf(out, ");\n");
+        /* a function as a value: the C function, and what it took from outside (or NULL) */
+        fprintf(out, "typedef struct { %s (*call)(void *", c_type(fn->result));
+        for (int p = 0; p < fn->param_count; p++) fprintf(out, ", %s", c_type(fn->params[p]));
+        fprintf(out, "); void *env; } fn%d;\n", i);
+    }
+    if (has_tests(program)) {
+        /* test "..." { }: check and check_equal write what failed, and the run counts it */
+        fprintf(out, "static const char *jabu_test_name = \"\";\n"
+                     "static int jabu_test_failures = 0;\n"
+                     "static void jabu_check_failed(const char *where, const char *what) {\n"
+                     "    if (jabu_test_failures++ == 0) printf(\"  FAIL  %%s\\n\", jabu_test_name);\n"
+                     "    printf(\"        %%s: %%s\\n\", where, what);\n"
+                     "    fflush(stdout);\n"
+                     "}\n"
+                     "static void jabu_check(bool ok, const char *where, const char *code) {\n"
+                     "    if (!ok) jabu_check_failed(where, code);\n"
+                     "}\n");
     }
     if (uses_box) {
         /* int | str and any: the number of the type inside, and a copy of the value */
@@ -4718,8 +5432,23 @@ int codegen_c(const Program *program, const char *path, FILE *out) {
     }
 
     if (uses_box) emit_any_to_text(&gen);
+    emit_equality(&gen);
     emit_functions(&gen);
 
-    fprintf(out, "int main(int argc, char **argv) {\n    char jabu_stack_base;\n    jabu_gc_init(&jabu_stack_base);\n    jabu_argc = argc;\n    jabu_argv = argv;\n#ifdef _WIN32\n    SetConsoleOutputCP(65001);\n    SetConsoleCP(65001);\n#endif\n    f_main();\n    return 0;\n}\n");
+    fprintf(out, "int main(int argc, char **argv) {\n    char jabu_stack_base;\n    jabu_gc_init(&jabu_stack_base);\n    jabu_argc = argc;\n    jabu_argv = argv;\n#ifdef _WIN32\n    SetConsoleOutputCP(65001);\n    SetConsoleCP(65001);\n#endif\n");
+    if (test_mode) {
+        /* jabu test: each test of this file, in order, and how many passed */
+        fprintf(out, "    int passed = 0, failed = 0;\n");
+        for (int i = 0; i < program->fn_count; i++) {
+            const FnDecl *fn = &program->fns[i];
+            if (!fn->is_test || strcmp(fn->path, path) != 0) continue;
+            fprintf(out, "    jabu_test_name = %.*s;\n    jabu_test_failures = 0;\n    f_%s();\n",
+                    fn->test_name.length, fn->test_name.start, c_name(fn->name, 0));
+            fprintf(out, "    if (jabu_test_failures > 0) failed++; else { passed++; printf(\"  ok    %%s\\n\", jabu_test_name); fflush(stdout); }\n");
+        }
+        fprintf(out, "    printf(\"%%d passed, %%d failed\\n\", passed, failed);\n    return failed > 0 ? 1 : 0;\n}\n");
+    } else {
+        fprintf(out, "    f_main();\n    return 0;\n}\n");
+    }
     return !gen.had_error;
 }

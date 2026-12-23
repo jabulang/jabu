@@ -77,6 +77,7 @@ static const char *kind_names[] = {
     [TOKEN_QUESTION] = "QUESTION",
     [TOKEN_QUESTION_QUESTION] = "QUESTION_QUESTION",
     [TOKEN_PIPE] = "PIPE",
+    [TOKEN_ARROW] = "ARROW",
     [TOKEN_EQUAL] = "EQUAL",
     [TOKEN_EQUAL_EQUAL] = "EQUAL_EQUAL",
     [TOKEN_BANG] = "BANG",
@@ -234,7 +235,9 @@ Token lexer_next(Lexer *lexer) {
         case '/': return make_token(lexer, TOKEN_SLASH, 1);
         case '%': return make_token(lexer, TOKEN_PERCENT, 1);
         case '?': return lexer->current[1] == '?' ? make_token(lexer, TOKEN_QUESTION_QUESTION, 2) : make_token(lexer, TOKEN_QUESTION, 1);
-        case '=': return one_or_two(lexer, TOKEN_EQUAL, TOKEN_EQUAL_EQUAL);
+        case '=':
+            if (lexer->current[1] == '>') return make_token(lexer, TOKEN_ARROW, 2);
+            return one_or_two(lexer, TOKEN_EQUAL, TOKEN_EQUAL_EQUAL);
         case '!': return one_or_two(lexer, TOKEN_BANG, TOKEN_BANG_EQUAL);
         case '<': return one_or_two(lexer, TOKEN_LESS, TOKEN_LESS_EQUAL);
         case '>': return one_or_two(lexer, TOKEN_GREATER, TOKEN_GREATER_EQUAL);

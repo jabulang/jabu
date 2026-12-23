@@ -119,6 +119,7 @@ Veja a lista e como publicar o seu em [jabulang/packages](https://github.com/jab
 | Funções | `fn dobro(x: int): int { return x * 2 }`, valor padrão (`timeout: int = 30`) e valor com nome (`get("/", timeout: 5)`) |
 | Funções como valor | `let f: fn(int): int = dobro`, `aplicar(dobro, 5)`, listas e structs com funções |
 | Condições | `if`, `else if`, `else`, e `if` como valor: `let cor = if escuro { "#fff" } else { "#000" }` |
+| Escolha | `match n { 1 => ..., 2, 3 => ..., else => ... }`, também com tipos: `int => ...` |
 | Repetição | `for i in 1 to 10`, `while`, `break`, `continue` |
 | Structs | `struct User { name: str }` e `User { name: "Ana" }` |
 | Listas | `[1, 2, 3]`, `[int]`, `xs[0]`, `.add()`, `.remove()`, `.has()`, `for x in xs`, `for i, x in xs` |
@@ -130,6 +131,8 @@ Veja a lista e como publicar o seu em [jabulang/packages](https://github.com/jab
 | Texto | `"Olá, {nome}!"`, `.split()`, `.replace()`, `.slice()`, `.index_of()`, `.to_int()`, `.join()` e mais |
 | Entrada e saída | `print(x)` e `input("pergunta")` |
 | Módulos | `import math`, `import lib/math as m`, `import math: dobro`, e `pub fn` para exportar |
+| Formatação | `jabu fmt`, e `jabu fmt --check` pra CI |
+| Testes | `test "soma" { check_equal(soma(1, 2), 3) }` e `jabu test` |
 | Pacotes | `jabu install nome`, `import nome`, e um `jabu.json` com as dependências |
 | Arquivos | `import jabu/fs`, `fs.read("a.txt")?`, `fs.write(...)`, `fs.list("pasta")` |
 | JSON | `import jabu/json`, `json.parse(texto)?`, `json.encode(valor)` |

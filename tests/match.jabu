@@ -1,0 +1,63 @@
+struct Ponto {
+    x: int
+    y: int
+}
+
+fn descreve(v: int | str | bool): str {
+    match v {
+        int => return "número {v + 1}"
+        str => return "texto {v.upper()}"
+        bool => return "bool {v}"
+    }
+}
+
+fn metodo(m: "get" | "post" | "put") {
+    match m {
+        "get" => print("lendo")
+        "post", "put" => {
+            print("gravando")
+            print("com {m}")
+        }
+    }
+}
+
+fn nota(n: int) {
+    match n {
+        10 => print("perfeito")
+        7, 8, 9 => print("bom")
+        -1 => print("sem nota")
+        else => print("outra: {n}")
+    }
+}
+
+fn mostra(x: any) {
+    match x {
+        Ponto => print("ponto {x.x}")
+        [int] => print("lista {x.length}")
+        else => print("? {x}")
+    }
+}
+
+fn main() {
+    print(descreve(1))
+    print(descreve("oi"))
+    print(descreve(true))
+    metodo("get")
+    metodo("put")
+    nota(10)
+    nota(8)
+    nota(-1)
+    nota(3)
+    mostra(Ponto { x: 5, y: 1 })
+    mostra([1, 2])
+    mostra("a")
+    let ok = true
+    match ok {
+        true => print("sim")
+        false => print("não")
+    }
+    match "a" + "b" {
+        "ab" => print("junto")
+        else => print("separado")
+    }
+}

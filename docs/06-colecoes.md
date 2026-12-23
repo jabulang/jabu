@@ -85,6 +85,19 @@ fn main() {
 
 As chaves podem ser `str` ou `int`. O mapa lembra a ordem em que você colocou as coisas.
 
+## Comparando
+
+`==` compara item por item. Dois mapas são iguais quando têm as mesmas chaves e valores, em qualquer ordem:
+
+```jabu
+fn main() {
+    print([1, 2] == [1, 2])
+    print({"a": 1, "b": 2} == {"b": 2, "a": 1})
+    let vazia: [int] = []
+    print(vazia == [])
+}
+```
+
 ## Cópias
 
 Listas e mapas são copiados quando você passa pra outra variável ou pra uma função:

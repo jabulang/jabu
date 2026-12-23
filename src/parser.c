@@ -15,7 +15,12 @@ typedef struct {
     FnDecl *anon;       /* the fn(...) { } written inside expressions; they join the file's functions at the end */
     int anon_count;
     int anon_capacity;
+    int one_line;       /* a line of a match without { }: '-', '[' and '(' on the next line start the next line */
 } Parser;
+
+static int next_line(Parser *parser) {
+    return parser->one_line && parser->current.line > parser->previous.line;
+}
 
 static void error_at(Parser *parser, Token token, const char *message) {
     if (parser->panic) return;
@@ -399,6 +404,7 @@ static Expr *parse_call(Parser *parser) {
             expr = field;
             continue;
         }
+        if (next_line(parser) && (check(parser, TOKEN_LBRACKET) || check(parser, TOKEN_LPAREN))) break;
         if (match(parser, TOKEN_LBRACKET)) {
             Expr *index = new_expr(parser, EXPR_INDEX, parser->previous);
             index->left = expr;
@@ -476,7 +482,7 @@ static Expr *parse_factor(Parser *parser) {
 
 static Expr *parse_term(Parser *parser) {
     Expr *expr = parse_factor(parser);
-    while (match(parser, TOKEN_PLUS) || match(parser, TOKEN_MINUS)) {
+    while (!(next_line(parser) && check(parser, TOKEN_MINUS)) && (match(parser, TOKEN_PLUS) || match(parser, TOKEN_MINUS))) {
         expr = binary(parser, expr, parse_factor);
     }
     return expr;
@@ -741,7 +747,70 @@ static Stmt *parse_while(Parser *parser) {
     return stmt;
 }
 
+/* match value {
+       int => print("número")
+       "get", "post" => { ... }
+       else => print("outro")
+   } */
+static Stmt *parse_match(Parser *parser) {
+    Stmt *stmt = new_stmt(parser, STMT_MATCH);
+    stmt->value = parse_expr(parser);
+    expect(parser, TOKEN_LBRACE, "expected '{' after the value of the match");
+    int capacity = 0;
+    while (!check(parser, TOKEN_RBRACE) && !check(parser, TOKEN_EOF)) {
+        stmt->arms = grow(parser, stmt->arms, stmt->arm_count, &capacity, sizeof(MatchArm));
+        MatchArm *arm = &stmt->arms[stmt->arm_count++];
+        memset(arm, 0, sizeof(*arm));
+        arm->line = parser->current.line;
+        if (match(parser, TOKEN_ELSE)) {
+            arm->is_else = 1;
+        } else {
+            int pattern_capacity = 0;
+            do {
+                Token pattern;
+                if (match(parser, TOKEN_MINUS)) {
+                    Token minus = parser->previous;
+                    expect(parser, TOKEN_INT, "expected a number after '-'");
+                    pattern = minus;
+                    pattern.kind = TOKEN_INT;
+                    pattern.length = (int)(parser->previous.start + parser->previous.length - minus.start);
+                } else if (match(parser, TOKEN_STRING) || match(parser, TOKEN_INT) ||
+                           match(parser, TOKEN_TRUE) || match(parser, TOKEN_FALSE)) {
+                    pattern = parser->previous;
+                } else {
+                    pattern = parse_type(parser);
+                    pattern.kind = TOKEN_IDENT;
+                }
+                arm->patterns = grow(parser, arm->patterns, arm->pattern_count, &pattern_capacity, sizeof(Token));
+                arm->patterns[arm->pattern_count++] = pattern;
+            } while (match(parser, TOKEN_COMMA));
+        }
+        expect(parser, TOKEN_ARROW, "expected '=>' after what this line of the match takes");
+        if (check(parser, TOKEN_LBRACE)) {
+            arm->body = parse_block(parser);
+        } else {
+            arm->body.items = arena_alloc(parser->arena, sizeof(Stmt *));
+            int outer = parser->one_line;
+            parser->one_line = 1;
+            arm->body.items[0] = parse_stmt(parser);
+            parser->one_line = outer;
+            arm->body.count = 1;
+        }
+        if (parser->panic) break;
+    }
+    expect(parser, TOKEN_RBRACE, "expected '}' at the end of the match");
+    return stmt;
+}
+
 static Stmt *parse_stmt(Parser *parser) {
+    if (current_is(parser, "match")) {
+        Lexer ahead = parser->lexer;
+        TokenKind next = lexer_next(&ahead).kind;
+        if (next != TOKEN_EQUAL && next != TOKEN_DOT && next != TOKEN_LPAREN && next != TOKEN_LBRACKET) {
+            advance(parser);
+            return parse_match(parser);
+        }
+    }
     if (match(parser, TOKEN_LET)) return parse_let(parser, 0);
     if (match(parser, TOKEN_VAR)) return parse_let(parser, 1);
     if (match(parser, TOKEN_IF)) return parse_if(parser);
@@ -962,6 +1031,20 @@ static void parse_fn_rest(Parser *parser, FnDecl *fn) {
     fn->body = parse_block(parser);
 }
 
+/* test "soma" { ... } becomes a function with a hidden name, that jabu test calls. */
+static void parse_test(Parser *parser, FnDecl *fn) {
+    static int count = 0;
+    memset(fn, 0, sizeof(*fn));
+    fn->is_test = 1;
+    fn->path = parser->path;
+    expect(parser, TOKEN_STRING, "expected the name of the test, in quotes");
+    fn->test_name = parser->previous;
+    char *name = arena_alloc(parser->arena, 32);
+    int length = snprintf(name, 32, "__test_%d", count++);
+    fn->name = (Token){ TOKEN_IDENT, name, length, fn->test_name.line };
+    fn->body = parse_block(parser);
+}
+
 /* const LIMITE = 10 becomes fn LIMITE() { return 10 }, marked so that "LIMITE" alone calls it. */
 static void parse_const(Parser *parser, FnDecl *fn, int is_pub) {
     memset(fn, 0, sizeof(*fn));
@@ -1004,6 +1087,17 @@ int parse_program(const char *source, const char *path, Arena *arena, Program *p
     while (!check(&parser, TOKEN_EOF)) {
         int is_pub = match(&parser, TOKEN_PUB);
         int is_extern = match(&parser, TOKEN_EXTERN);
+        if (!is_pub && !is_extern && current_is(&parser, "test")) {
+            Lexer ahead = parser.lexer;
+            if (lexer_next(&ahead).kind == TOKEN_STRING) {
+                /* test "soma dois números" { ... } */
+                advance(&parser);
+                program->fns = grow(&parser, program->fns, program->fn_count, &capacity, sizeof(FnDecl));
+                parse_test(&parser, &program->fns[program->fn_count++]);
+                parser.panic = 0;
+                continue;
+            }
+        }
         if (!is_extern && current_is(&parser, "const")) {
             /* const LIMITE = 10, or pub const LIMITE: int = 10 */
             advance(&parser);

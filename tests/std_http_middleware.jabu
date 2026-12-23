@@ -1,0 +1,30 @@
+import jabu/http
+
+fn pedido(headers: {str: str}): http.Request {
+    return http.Request { method: "GET", path: "/", query: {}, params: {}, headers: headers, body: "", ip: "10.0.0.1" }
+}
+
+fn main() {
+    print(http.real_ip(pedido({})))
+    print(http.real_ip(pedido({"x-forwarded-for": "203.0.113.7, 10.0.0.2"})))
+    print(http.real_ip(pedido({"cf-connecting-ip": "198.51.100.4"})))
+
+    let limite = http.limit(2, 60)
+    for i in 1 to 3 {
+        if let check = limite.check {
+            if let resposta = check(pedido({})) {
+                print("pedido {i}: {resposta.status} {resposta.headers.get("Retry-After") ?? ""}")
+            } else {
+                print("pedido {i}: passou")
+            }
+        }
+    }
+
+    let origem = http.allow_from(["https://meusite.com"])
+    if let change = origem.change {
+        let res = change(pedido({"origin": "https://meusite.com"}), http.text(200, "ok"))
+        print(res.headers.get("Access-Control-Allow-Origin") ?? "nada")
+        let outra = change(pedido({"origin": "https://outro.com"}), http.text(200, "ok"))
+        print(outra.headers.get("Access-Control-Allow-Origin") ?? "nada")
+    }
+}

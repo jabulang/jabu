@@ -18,6 +18,7 @@ Se você está começando agora, vai na ordem:
 8. [Opcionais e erros](08-opcionais-e-erros.md): lidar com o que pode faltar ou dar errado
 9. [Módulos e pacotes](09-modulos-e-pacotes.md): dividir em arquivos e usar código dos outros
 10. [Memória](10-memoria.md): por que você não precisa liberar nada
+11. [Testes](11-testes.md): `test "..." { }`, `check` e `jabu test`
 
 ## Biblioteca padrão
 

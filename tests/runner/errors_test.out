@@ -1,0 +1,6 @@
+tests/runner/errors_test.jabu
+tests/runner/errors_test.jabu:2: error: check only works inside a test "..." { }
+tests/runner/errors_test.jabu:6: error: check_equal compares two values of the same type, got int and str
+tests/runner/errors_test.jabu:7: error: check needs a bool but got int
+
+1 of 1 file with failures

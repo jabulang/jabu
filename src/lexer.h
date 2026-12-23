@@ -48,6 +48,7 @@ typedef enum {
     TOKEN_QUESTION,
     TOKEN_QUESTION_QUESTION,
     TOKEN_PIPE,
+    TOKEN_ARROW,   /* => in match */
     TOKEN_EQUAL,
     TOKEN_EQUAL_EQUAL,
     TOKEN_BANG,

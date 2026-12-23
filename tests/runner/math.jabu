@@ -1,0 +1,23 @@
+pub struct Ponto {
+    x: int
+    y: int
+}
+
+pub fn soma(a: int, b: int): int {
+    return a + b
+}
+
+pub fn dobro(xs: [int]): [int] {
+    var result: [int] = []
+    for x in xs {
+        result.add(x * 2)
+    }
+    return result
+}
+
+pub fn talvez(n: int): int? {
+    if n > 0 {
+        return n
+    }
+    return none
+}

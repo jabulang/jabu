@@ -1,0 +1,29 @@
+import jabu/http
+import "./coisas"   // um comentário
+
+struct Ponto {
+    x: int
+    y: int
+}
+
+fn soma(a: int, b: int): int {
+    return a + b
+}
+
+fn main() {
+    let p = Ponto { x: 1, y: -2 }
+    let mapa: {str: int} = {"a": 1, "b": 2}
+    var lista = [1, 2, 3]
+    lista.add(-4)
+    if !lista.has(5) && p.x > 0 { print("ok {p.x}") }
+    let cor = if p.x > 0 { "#fff" } else { "#000" }
+    let f = fn(n: int): int { return n * 2 }
+    match p.x {
+        1 => print("um")
+        else => print("outro")
+    }
+    let total = soma(1,
+        2) + soma(3, 4)
+        + 5
+    print(lista[0] + total)   // fim
+}

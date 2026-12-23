@@ -183,6 +183,20 @@ static void print_stmt(const Stmt *stmt, int depth) {
             printf("\n");
             print_block(&stmt->body, depth + 1);
             break;
+        case STMT_MATCH:
+            printf("match ");
+            print_expr(stmt->value);
+            printf("\n");
+            for (int a = 0; a < stmt->arm_count; a++) {
+                indent(depth + 1);
+                if (stmt->arms[a].is_else) printf("else");
+                for (int p = 0; p < stmt->arms[a].pattern_count; p++) {
+                    printf("%s%.*s", p > 0 ? ", " : "", stmt->arms[a].patterns[p].length, stmt->arms[a].patterns[p].start);
+                }
+                printf(" =>\n");
+                print_block(&stmt->arms[a].body, depth + 2);
+            }
+            break;
         case STMT_WHILE:
             printf("while ");
             print_expr(stmt->value);

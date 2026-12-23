@@ -1,0 +1,43 @@
+fn a(v: int | str) {
+    match v {
+        int => print(1)
+    }
+}
+
+fn b(m: "a" | "b" | "c") {
+    match m {
+        "a" => print(1)
+        "z" => print(2)
+    }
+}
+
+fn c(n: int) {
+    match n {
+        1 => print(1)
+    }
+}
+
+fn d(n: int) {
+    match n {
+        1 => print(1)
+        1 => print(2)
+        "um" => print(3)
+        else => print(4)
+    }
+}
+
+fn e(v: int | str) {
+    match v {
+        bool => print(1)
+        else => print(2)
+    }
+}
+
+fn f(x: any) {
+    match x {
+        int => print(1)
+    }
+}
+
+fn main() {
+}

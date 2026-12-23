@@ -1,0 +1,25 @@
+import "./math"
+
+test "soma dois números" {
+    check(math.soma(1, 2) == 3)
+    check_equal(math.soma(2, 2), 4)
+}
+
+test "listas, structs, mapas e opcionais" {
+    check_equal(math.dobro([1, 2]), [2, 4])
+    check_equal(math.Ponto { x: 1, y: 2 }, math.Ponto { x: 1, y: 2 })
+    check_equal({"a": 1}, {"a": 1})
+    check_equal(math.talvez(0), none)
+    check_equal(math.talvez(3), 3)
+}
+
+test "o que falha aparece com a linha" {
+    check(math.soma(1, 1) == 3)
+    check_equal(math.soma(1, 1), 3)
+    check_equal("oi", "olá")
+    check_equal(math.dobro([1]), [3])
+}
+
+test "depois de uma falha, os outros continuam" {
+    check(true)
+}

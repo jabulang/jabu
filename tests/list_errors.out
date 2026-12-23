@@ -6,7 +6,6 @@ tests/list_errors.jabu:8: error: a list index must be an int, got str
 tests/list_errors.jabu:9: error: only lists and maps can be indexed with [], got int
 tests/list_errors.jabu:10: error: [int] has no 'size'
 tests/list_errors.jabu:11: error: 'length' is not a function, use it without ()
-tests/list_errors.jabu:12: error: cannot compare [int] with == yet
 tests/list_errors.jabu:13: error: 'for ... in' needs a list, a map or a range like '1 to 10', got int
 tests/list_errors.jabu:16: error: expected [bool] but got [int]
 tests/list_errors.jabu:18: error: expected [int] but got [str]

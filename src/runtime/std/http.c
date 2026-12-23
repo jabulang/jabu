@@ -17,6 +17,7 @@
 #include <unistd.h>
 #endif
 #include <ctype.h>
+#include <time.h>
 
 JABU_STD_ERRORS(http)
 
@@ -87,7 +88,7 @@ static bool jabu_load_sockets(void) { return true; }
 #define jabu_setsockopt setsockopt
 #define jabu_bind(s, a, l) bind(s, (const struct sockaddr *)(a), (socklen_t)(l))
 #define jabu_listen listen
-#define jabu_accept(s, a, l) accept(s, NULL, NULL)
+#define jabu_accept(s, a, l) accept(s, (struct sockaddr *)(a), (socklen_t *)(l))
 #define jabu_recv(s, b, n, f) (int)recv(s, b, (size_t)(n), f)
 #define jabu_send(s, b, n, f) (int)send(s, b, (size_t)(n), f)
 #define jabu_closesocket close
@@ -122,15 +123,73 @@ static int64_t jabu_std__http__listen_raw(int64_t port) {
     return (int64_t)server;
 }
 
+static char jabu_last_ip[16] = "";
+
+/* The address of the last client accepted, like "203.0.113.7". */
+static const char *jabu_std__http__last_ip_raw(void) {
+    return jabu_concat("", jabu_last_ip);
+}
+
+/* http.limit: how many requests each key made in the current window of seconds. A fixed table:
+   when it is full, a new key takes the place of the one whose window is oldest. */
+#define JABU_LIMIT_SLOTS 4096
+typedef struct {
+    char key[96];
+    int64_t window;
+    int64_t count;
+} JabuLimit;
+static JabuLimit jabu_limits[JABU_LIMIT_SLOTS];
+
+static uint64_t jabu_limit_hash(const char *key) {
+    uint64_t hash = 1469598103934665603ULL;
+    for (const char *p = key; *p != '\0'; p++) hash = (hash ^ (unsigned char)*p) * 1099511628211ULL;
+    return hash;
+}
+
+/* true when this request goes over max in the window */
+static bool jabu_std__http__limit_hit_raw(const char *key, int64_t max, int64_t seconds) {
+    if (seconds < 1) seconds = 1;
+    int64_t window = (int64_t)time(NULL) / seconds;
+    uint64_t start = jabu_limit_hash(key) % JABU_LIMIT_SLOTS;
+    JabuLimit *slot = NULL;
+    JabuLimit *oldest = &jabu_limits[start];
+    for (int i = 0; i < 8; i++) {
+        JabuLimit *candidate = &jabu_limits[(start + (uint64_t)i) % JABU_LIMIT_SLOTS];
+        if (strncmp(candidate->key, key, sizeof(candidate->key)) == 0) {
+            slot = candidate;
+            break;
+        }
+        if (candidate->key[0] == '\0' || candidate->window < oldest->window) oldest = candidate;
+    }
+    if (slot == NULL) {
+        slot = oldest;
+        snprintf(slot->key, sizeof(slot->key), "%s", key);
+        slot->window = window;
+        slot->count = 0;
+    }
+    if (slot->window != window) {
+        slot->window = window;
+        slot->count = 0;
+    }
+    slot->count++;
+    return slot->count > max;
+}
+
 static int64_t jabu_std__http__accept_raw(int64_t server) {
     jabu_std_ok();
     /* A server waits here, so what it printed shows up now (Docker and Discloud logs). */
     fflush(stdout);
-    JabuSocket client = jabu_accept((JabuSocket)server, NULL, NULL);
+    JabuAddress peer;
+    memset(&peer, 0, sizeof(peer));
+    int peer_size = (int)sizeof(peer);
+    JabuSocket client = jabu_accept((JabuSocket)server, &peer, &peer_size);
     if (client == JABU_BAD_SOCKET) {
         jabu_std_fail("could not accept a connection");
         return -1;
     }
+    /* req.ip: the address is in network order, so its first byte is the first number */
+    const uint8_t *ip = (const uint8_t *)&peer.address;
+    snprintf(jabu_last_ip, sizeof(jabu_last_ip), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
 #ifdef _WIN32
     unsigned long timeout = 15000;
     jabu_setsockopt(client, JABU_SOL_SOCKET, JABU_SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));

@@ -1,0 +1,12 @@
+fn main() {
+    var total = 0
+    let soma = fn(x: int) {
+        total = total + x
+    }
+    var xs = [1]
+    let adiciona = fn() {
+        xs.add(2)
+    }
+    soma(1)
+    adiciona()
+}

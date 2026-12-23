@@ -60,6 +60,7 @@ http.fallback(fn(req) {
 | `req.query` | o que vem depois do `?` na URL |
 | `req.headers` | os cabeçalhos, com o nome em minúsculas |
 | `req.body` | o corpo, normalmente um JSON |
+| `req.ip` | quem pediu, tipo `"203.0.113.7"`. Atrás de um proxy, use `http.real_ip(req)` |
 
 ## O que volta: `http.Response`
 
@@ -158,6 +159,42 @@ fn main() {
 `http.fetch(método, url, cabeçalhos, corpo)` devolve uma `http.Response` com `status` e `body`. Pra um GET simples, `http.get_text(url)` já devolve o corpo direto.
 
 O `fetch` usa o `curl` do sistema, que já vem no Windows 10 e 11 e na maioria dos Linux.
+
+## Antes e depois das rotas
+
+Algumas coisas valem pra todas as rotas: conferir login, limitar pedidos, colocar um cabeçalho. Elas entram na mesma lista das rotas:
+
+```
+import jabu/http
+
+fn main() {
+    let senha = "abc"
+    let routes = [
+        http.limit(60, 60),
+        http.allow_from(["https://meusite.com"]),
+        http.before(fn(req: http.Request): http.Response? {
+            if req.path.starts_with("/admin") and (req.headers.get("authorization") ?? "") != senha {
+                return http.text(401, "sem acesso")
+            }
+            return none
+        }),
+        http.after(fn(req: http.Request, res: http.Response): http.Response {
+            return http.with_header(res, "X-Feito-Com", "Jabu")
+        }),
+        http.get("/admin", fn(req: http.Request): http.Response { return http.text(200, "painel") }),
+    ]
+    http.serve(8080, routes) catch e {
+        print(e)
+    }
+}
+```
+
+- `http.before(f)` roda antes das rotas, em todo pedido. Se devolver uma resposta, ela vai direto e as rotas nem rodam. Com `none`, segue normal.
+- `http.after(f)` recebe a resposta pronta e devolve a que vai ser enviada.
+- `http.limit(max, segundos)` deixa cada endereço fazer até `max` pedidos por janela de segundos. Os outros recebem `429` com `Retry-After`.
+- `http.allow_from([...])` deixa páginas desses sites chamarem a API pelo navegador. Com `["*"]`, qualquer site.
+
+Rodam na ordem da lista. Se o servidor estiver atrás de um proxy, como Cloudflare, Discloud ou nginx, o endereço que chega é o do proxy. Nesse caso, `http.real_ip(req)` pega o de quem pediu pelos cabeçalhos que o proxy manda, e o `http.limit` já usa ele. Sem proxy na frente, qualquer um pode escrever esses cabeçalhos, então não confie neles.
 
 ## O que ainda não dá
 

@@ -884,6 +884,13 @@ static void rename_block(const Module *module, Block *block) {
             rename_block(module, &stmt->body);
         }
         rename_block(module, &stmt->else_body);
+        for (int a = 0; a < stmt->arm_count; a++) {
+            MatchArm *arm = &stmt->arms[a];
+            for (int p = 0; p < arm->pattern_count; p++) {
+                if (arm->patterns[p].kind == TOKEN_IDENT) arm->patterns[p] = rename_type(module, arm->patterns[p]);
+            }
+            rename_block(module, &arm->body);
+        }
         if (stmt->kind == STMT_LET) declare(stmt->name);
     }
     scope_count = outer;

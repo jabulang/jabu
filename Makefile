@@ -1,4 +1,4 @@
-VERSION := 1.12.2
+VERSION := 1.13.0
 
 CC      ?= cc
 CFLAGS  := -std=c11 -Wall -Wextra -pedantic -DJABU_VERSION=\"$(VERSION)\"
@@ -37,6 +37,24 @@ test: build/jabu
 	for file in tests/*.jabu; do \
 		expected="$${file%.jabu}.out"; \
 		if ./build/jabu run "$$file" 2>&1 | diff -q - "$$expected" > /dev/null; then \
+			echo "  ok    $$file"; \
+		else \
+			echo "  FAIL  $$file"; \
+			failed=1; \
+		fi; \
+	done; \
+	cp tests/fmt/input.jabu build/fmt-test.jabu; \
+	./build/jabu fmt build/fmt-test.jabu > /dev/null; \
+	if diff -q build/fmt-test.jabu tests/fmt/expected.jabu > /dev/null && ./build/jabu fmt --check tests/fmt/expected.jabu > /dev/null; then \
+		echo "  ok    tests/fmt"; \
+	else \
+		echo "  FAIL  tests/fmt"; \
+		failed=1; \
+	fi; \
+	rm -f build/fmt-test.jabu; \
+	for file in tests/runner/*_test.jabu; do \
+		expected="$${file%.jabu}.out"; \
+		if ./build/jabu test "$$file" 2>&1 | sed -E 's/ \([0-9.]+ m?s\)$$//' | diff -q - "$$expected" > /dev/null; then \
 			echo "  ok    $$file"; \
 		else \
 			echo "  FAIL  $$file"; \

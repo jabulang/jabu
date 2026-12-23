@@ -3,6 +3,17 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.13.0
+
+### Added
+
+- A `fn(...) { }` written inside other code can use the variables around it (closures): `fn(passo: int): int { return inicio + passo }`. It keeps a copy of each one, taken when the fn is made, and can't change them. Functions inside functions work too.
+- `match`: `match n { 1 => ..., 2, 3 => ..., else => ... }`, on `int`, `str`, `bool`, fixed values (`"get" | "post"`), types with `|` and `any`. Each line takes values, or types for `int | str`, where the value has that type inside the line. Without `else`, every option must have a line, and the error says which are missing.
+- `==` and `!=` on lists, maps and structs, item by item and field by field. Two maps are equal with the same keys and values, in any order. `xs == []` asks if the list is empty.
+- `jabu/http`: `http.before(f)` and `http.after(f)` run for every request, before and after the routes, and go in the same list; `http.limit(max, seconds)` answers 429 to an address that asks too much; `http.allow_from([...])` lets those sites call the API from the browser; `req.ip` is who asked, and `http.real_ip(req)` is who asked behind a proxy.
+- `jabu fmt` writes the `.jabu` files of the project (or the one given) with the spacing and indentation of the docs, keeping comments, texts and single blank lines. `jabu fmt --check` only lists the files that would change and fails, for CI. `jabu fmt --stdin` and `jabu lsp` format for editors, so "Format Document" works.
+- Tests without installing anything: `test "sum" { check(sum(1, 2) == 3) }` in files that end in `_test.jabu`, and `jabu test` runs every one of the project (or `jabu test file_test.jabu`). `check_equal(got, expected)` compares numbers, texts, lists, maps, structs and optionals, and a failure shows the file, the line and both values. A failed test does not stop the others, and `jabu test` ends with code 1 when something failed. `jabu run` ignores the tests. A `test` script in `jabu.json` still wins over the command.
+
 ## 1.12.2
 
 ### Added

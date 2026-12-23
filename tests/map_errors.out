@@ -7,5 +7,4 @@ tests/map_errors.jabu:8: error: the keys of this map are str, got int
 tests/map_errors.jabu:9: error: 'length' is not a function, use it without ()
 tests/map_errors.jabu:10: error: {str: int} has no 'nope'
 tests/map_errors.jabu:12: error: expected str but got int
-tests/map_errors.jabu:13: error: cannot compare {str: int} with == yet
 tests/map_errors.jabu:14: error: 'for' with a range takes one name, like 'for i in 1 to 10'

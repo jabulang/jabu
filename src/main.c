@@ -17,6 +17,7 @@
 
 #include "arena.h"
 #include "codegen.h"
+#include "fmt.h"
 #include "lexer.h"
 #include "lsp.h"
 #include "module.h"
@@ -215,6 +216,205 @@ static int build(const Program *program, const char *path, int for_run, char *bi
     return 1;
 }
 
+/* ---- jabu test ---- */
+
+typedef struct {
+    char **paths;
+    int count;
+    int capacity;
+    const char *folder;
+    const char *suffix;   /* "_test.jabu" for jabu test, ".jabu" for jabu fmt */
+} TestFiles;
+
+static int ends_with(const char *text, const char *end) {
+    size_t a = strlen(text), b = strlen(end);
+    return a >= b && strcmp(text + a - b, end) == 0;
+}
+
+static void find_tests_in(const char *folder, TestFiles *files);
+
+static void collect_test(const char *name, void *data) {
+    TestFiles *files = data;
+    if (name[0] == '.' || strcmp(name, "jabu_modules") == 0 || strcmp(name, "build") == 0 ||
+        strcmp(name, "node_modules") == 0) {
+        return;
+    }
+    char path[1200];
+    if (strcmp(files->folder, ".") == 0) snprintf(path, sizeof(path), "%s", name);
+    else snprintf(path, sizeof(path), "%s" DIR_SEPARATOR "%s", files->folder, name);
+    if (folder_exists(path)) {
+        const char *before = files->folder;
+        find_tests_in(path, files);
+        files->folder = before;
+        return;
+    }
+    if (!ends_with(name, files->suffix)) return;
+    if (files->count == files->capacity) {
+        int capacity = files->capacity == 0 ? 16 : files->capacity * 2;
+        char **grown = realloc(files->paths, sizeof(char *) * (size_t)capacity);
+        if (grown == NULL) return;
+        files->paths = grown;
+        files->capacity = capacity;
+    }
+    size_t size = strlen(path) + 1;
+    files->paths[files->count] = malloc(size);
+    if (files->paths[files->count] != NULL) memcpy(files->paths[files->count++], path, size);
+}
+
+static void find_tests_in(const char *folder, TestFiles *files) {
+    char copy[1200];
+    snprintf(copy, sizeof(copy), "%s", folder);
+    files->folder = copy;
+    list_folder(copy, collect_test, files);
+}
+
+static int by_path(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* jabu test: every file that ends in _test.jabu (or the one given), each one built and run
+   on its own. The test "..." { } blocks of the file run in order. */
+static int run_tests(const char *target) {
+    TestFiles files = { NULL, 0, 0, ".", "_test.jabu" };
+    if (target != NULL && file_exists(target) && !folder_exists(target)) {
+        files.paths = malloc(sizeof(char *));
+        if (files.paths == NULL) return 1;
+        files.paths[0] = malloc(strlen(target) + 1);
+        if (files.paths[0] == NULL) return 1;
+        strcpy(files.paths[0], target);
+        files.count = 1;
+    } else {
+        find_tests_in(target != NULL ? target : ".", &files);
+    }
+    if (files.count == 0) {
+        fprintf(stderr, "no tests found: write them in files that end in _test.jabu, like soma_test.jabu\n");
+        free(files.paths);
+        return 1;
+    }
+    qsort(files.paths, (size_t)files.count, sizeof(char *), by_path);
+
+    double start = now_seconds();
+    int failed_files = 0;
+    codegen_test_mode(1);
+    for (int i = 0; i < files.count; i++) {
+        const char *path = files.paths[i];
+        printf("%s\n", path);
+        fflush(stdout);
+        Arena arena;
+        arena_init(&arena);
+        Program program;
+        int ok = 0;
+        char binary[1400];
+        if (load_program(path, &arena, &program) && build(&program, path, 1, binary, sizeof(binary))) {
+            arena_free(&arena);
+            free_modules();
+            char *args[] = { binary, NULL };
+            int code = run_program(args);
+            remove(binary);
+            ok = code == 0;
+        } else {
+            arena_free(&arena);
+            free_modules();
+        }
+        if (!ok) failed_files++;
+        free(files.paths[i]);
+    }
+    codegen_test_mode(0);
+    char took[32];
+    format_time(now_seconds() - start, took, sizeof(took));
+    if (failed_files == 0) {
+        printf("\nall tests passed in %d file%s (%s)\n", files.count, files.count == 1 ? "" : "s", took);
+    } else {
+        printf("\n%d of %d file%s with failures (%s)\n", failed_files, files.count, files.count == 1 ? "" : "s", took);
+    }
+    free(files.paths);
+    return failed_files == 0 ? 0 : 1;
+}
+
+/* jabu fmt: writes each .jabu file (the one given, or all of the project) with the spacing
+   and indentation of the docs. With --check it changes nothing and fails if a file would change. */
+static char *read_stdin(void);
+
+static int run_fmt(int argc, char **argv) {
+    int check = 0;
+    int from_stdin = 0;
+    const char *target = NULL;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--check") == 0) check = 1;
+        else if (strcmp(argv[i], "--stdin") == 0) from_stdin = 1;
+        else target = argv[i];
+    }
+    if (from_stdin) {
+        /* for editors: the text on standard input, formatted on standard output */
+        char *source = read_stdin();
+        if (source == NULL) return 1;
+        const char *error = NULL;
+        char *formatted = format_source(source, &error);
+        free(source);
+        if (formatted == NULL) {
+            fprintf(stderr, "error: %s\n", error);
+            return 1;
+        }
+        fwrite(formatted, 1, strlen(formatted), stdout);
+        free(formatted);
+        return 0;
+    }
+    TestFiles files = { NULL, 0, 0, ".", ".jabu" };
+    if (target != NULL && file_exists(target) && !folder_exists(target)) {
+        files.paths = malloc(sizeof(char *));
+        if (files.paths == NULL) return 1;
+        files.paths[0] = malloc(strlen(target) + 1);
+        if (files.paths[0] == NULL) return 1;
+        strcpy(files.paths[0], target);
+        files.count = 1;
+    } else if (target != NULL && !folder_exists(target)) {
+        fprintf(stderr, "error: there is no file or folder %s\n", target);
+        return 1;
+    } else {
+        find_tests_in(target != NULL ? target : ".", &files);
+    }
+    qsort(files.paths, (size_t)files.count, sizeof(char *), by_path);
+
+    int changed = 0, failed = 0;
+    for (int i = 0; i < files.count; i++) {
+        const char *path = files.paths[i];
+        char *source = read_file(path);
+        if (source == NULL) {
+            fprintf(stderr, "error: could not read %s\n", path);
+            failed++;
+            free(files.paths[i]);
+            continue;
+        }
+        const char *error = NULL;
+        char *formatted = format_source(source, &error);
+        if (formatted == NULL) {
+            fprintf(stderr, "%s: %s\n", path, error);
+            failed++;
+        } else if (strcmp(formatted, source) != 0) {
+            changed++;
+            if (check) {
+                printf("%s would change\n", path);
+            } else {
+                FILE *file = fopen(path, "wb");
+                if (file == NULL || fwrite(formatted, 1, strlen(formatted), file) != strlen(formatted)) {
+                    fprintf(stderr, "error: could not write %s\n", path);
+                    failed++;
+                } else {
+                    printf("formatted %s\n", path);
+                }
+                if (file != NULL) fclose(file);
+            }
+        }
+        free(formatted);
+        free(source);
+        free(files.paths[i]);
+    }
+    free(files.paths);
+    if (changed == 0 && failed == 0) printf("%d file%s already formatted\n", files.count, files.count == 1 ? "" : "s");
+    if (failed > 0) return 1;
+    return check && changed > 0 ? 1 : 0;
+}
+
 #define INSTALL_SH "https://jabu.vinipires.dev/install.sh"
 #define INSTALL_PS1 "https://jabu.vinipires.dev/install.ps1"
 
@@ -343,7 +543,9 @@ static void usage(void) {
         "  check [file]      look for errors without building\n"
         "  info file         what each name in the file is, for editors (add --stdin to read the text)\n"
         "  lsp               language server for editors (Neovim, Zed, Helix...)\n"
-        "  <script>          a script of jabu.json: jabu start, jabu test, jabu run start:prod\n"
+        "  test [file]       run the test \"...\" { } blocks of the _test.jabu files\n"
+        "  fmt [file]        format the code (--check: only say which files would change)\n"
+        "  <script>          a script of jabu.json: jabu start, jabu run start:prod\n"
         "  init              create jabu.json and main.jabu here\n"
         "  init <template> [folder]  a project from a template: jabu init jup:bot meu-bot\n"
         "  install [name]    install packages (all of jabu.json, or the ones named)\n"
@@ -383,7 +585,8 @@ int main(int argc, char **argv) {
 #endif
     /* --stdin: the main file's text comes from standard input (used by the VS Code extension).
        The path still says where the file is, for its imports and the messages. */
-    for (int i = 1; i < argc; i++) {
+    int formatting = argc >= 2 && strcmp(argv[1], "fmt") == 0;   /* jabu fmt --stdin reads it itself */
+    for (int i = 1; i < argc && !formatting; i++) {
         if (strcmp(argv[i], "--stdin") == 0) {
             char *text = read_stdin();
             if (text == NULL) {
@@ -452,6 +655,9 @@ int main(int argc, char **argv) {
             int found = 0;
             int status = package_script(self, script, argc - first_extra, argv + first_extra, &found);
             if (found) return status;
+            /* jabu test and jabu fmt, when jabu.json has no script with that name */
+            if (strcmp(script, "test") == 0 && first_extra == 2) return run_tests(argc >= 3 ? argv[2] : NULL);
+            if (strcmp(script, "fmt") == 0 && first_extra == 2) return run_fmt(argc - 2, argv + 2);
             char names[1024];
             if (package_script_names(names, sizeof(names)) > 0) {
                 fprintf(stderr, "error: there is no %s '%s'. The scripts of jabu.json are: %s\n",

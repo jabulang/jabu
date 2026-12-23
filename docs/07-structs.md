@@ -78,6 +78,22 @@ Isso vale em parâmetro, em `let x: Opcoes = { ... }`, no `return` e em campo de
 
 O valor padrão é calculado de novo toda vez que a struct é criada, então uma lista padrão nunca é dividida entre duas structs.
 
+## Comparando
+
+Duas structs são iguais quando todos os campos são iguais:
+
+```jabu
+struct Ponto {
+    x: int
+    y: int
+}
+
+fn main() {
+    print(Ponto { x: 1, y: 2 } == Ponto { x: 1, y: 2 })
+    print(Ponto { x: 1, y: 2 } != Ponto { x: 3, y: 2 })
+}
+```
+
 ## Funções que recebem e devolvem structs
 
 ```jabu

@@ -1,0 +1,47 @@
+struct Botao {
+    nome: str
+    clicar: fn(): str
+}
+
+fn contador(inicio: int): fn(int): int {
+    return fn(passo: int): int { return inicio + passo }
+}
+
+fn aplica(xs: [int], f: fn(int): int): [int] {
+    var r: [int] = []
+    for x in xs {
+        r.add(f(x))
+    }
+    return r
+}
+
+fn main() {
+    let base = 10
+    let soma = fn(x: int): int { return x + base }
+    print(soma(5))
+    print(aplica([1, 2, 3], fn(x: int): int { return x * base }))
+    let c = contador(100)
+    print(c(1))
+    print(c(2))
+    var botoes: [Botao] = []
+    for nome in ["salvar", "sair"] {
+        botoes.add(Botao { nome: nome, clicar: fn(): str { return "clicou em {nome}" } })
+    }
+    for b in botoes {
+        print(b.clicar())
+    }
+    let prefixo = "["
+    let fora = fn(): fn(str): str {
+        return fn(t: str): str { return prefixo + t + "]" }
+    }
+    let f = fora()
+    print(f("ok"))
+    var lista = [1, 2]
+    let tamanho = fn(): int { return lista.length }
+    lista.add(3)
+    print(tamanho())
+    print(fn(): int { return base * 2 }())
+    let dobro = fn(x: int): int { return x * 2 }
+    print(aplica([4], dobro))
+    print(soma == soma)
+}

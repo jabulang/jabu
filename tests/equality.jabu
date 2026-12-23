@@ -1,0 +1,30 @@
+struct Ponto {
+    x: int
+    y: int
+}
+
+struct Forma {
+    nome: str
+    pontos: [Ponto]
+    tags: {str: int}
+    talvez: int?
+}
+
+fn main() {
+    print([1, 2] == [1, 2])
+    print([1, 2] == [2, 1])
+    print(["a"] != ["b"])
+    print(Ponto { x: 1, y: 2 } == Ponto { x: 1, y: 2 })
+    let a = Forma { nome: "t", pontos: [Ponto { x: 1, y: 1 }], tags: {"a": 1, "b": 2}, talvez: 3 }
+    let b = Forma { nome: "t", pontos: [Ponto { x: 1, y: 1 }], tags: {"b": 2, "a": 1}, talvez: 3 }
+    print(a == b)
+    var c = b
+    c.talvez = none
+    print(a == c)
+    let vazia: [int] = []
+    print(vazia == [])
+    print([1] == [])
+    let m: {str: int} = {}
+    print(m == {})
+    print([[1, 2], [3]] == [[1, 2], [3]])
+}

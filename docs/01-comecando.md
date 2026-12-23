@@ -72,6 +72,8 @@ fn main() {
 | `jabu run` | roda o projeto da pasta (o `main` do `jabu.json`) |
 | `jabu check app.jabu` | só procura erros, sem rodar |
 | `jabu build app.jabu` | cria o executável na pasta `build/` |
+| `jabu test` | roda os testes (veja [Testes](11-testes.md)) |
+| `jabu fmt` | arruma os espaços e a indentação de todos os `.jabu` do projeto |
 | `jabu init` | começa um projeto novo |
 | `jabu install nome` | instala um pacote |
 | `jabu remove nome` | remove um pacote |
@@ -88,13 +90,19 @@ Comandos que você usa sempre podem ganhar um nome, no `jabu.json`:
 "scripts": {
   "start": "jabu run .",
   "start:prod": "JABU_ENV=production jabu run .",
-  "test": "jabu run testes.jabu"
+  "dev": "jabu run exemplos.jabu"
 }
 ```
 
-Aí é só `jabu start`, `jabu test` ou `jabu run start:prod`. O que vier depois vai pro programa: `jabu start --porta 8080`. O script roda na pasta do `jabu.json`, mesmo que você esteja numa subpasta.
+Aí é só `jabu start`, `jabu dev` ou `jabu run start:prod`. O que vier depois vai pro programa: `jabu start --porta 8080`. O script roda na pasta do `jabu.json`, mesmo que você esteja numa subpasta.
 
 O `NOME=valor` no começo vale no Windows também, porque é a própria Jabu que coloca a variável. Scripts com `&&`, `|` ou `>` rodam no terminal do sistema.
+
+### Deixando o código arrumado
+
+`jabu fmt` reescreve os `.jabu` do projeto com os espaços e a indentação que as docs usam: 4 espaços por nível, um espaço em volta de `=` e das contas, e no máximo uma linha em branco seguida. Comentários e textos ficam como estão. Pra um arquivo só: `jabu fmt app.jabu`.
+
+Com `jabu fmt --check`, nada muda: ele só diz quais arquivos mudariam e termina com erro, o que serve pra um GitHub Actions. No VS Code, "Format Document" faz o mesmo.
 
 ### Começando de um template
 

@@ -1,0 +1,11 @@
+fn dobro(x: int): int {
+    return x * 2
+}
+
+test "dobro" {
+    check_equal(dobro(2), 4)
+}
+
+fn main() {
+    print("jabu run ignora os testes: {dobro(3)}")
+}

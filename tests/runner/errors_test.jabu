@@ -1,0 +1,8 @@
+fn main() {
+    check(true)
+}
+
+test "check_equal com tipos diferentes" {
+    check_equal(1, "um")
+    check(1)
+}

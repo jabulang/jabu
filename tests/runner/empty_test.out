@@ -1,0 +1,4 @@
+tests/runner/empty_test.jabu
+tests/runner/empty_test.jabu:1: error: this file has no test "..." { }
+
+1 of 1 file with failures

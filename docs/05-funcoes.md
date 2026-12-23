@@ -149,7 +149,26 @@ fn main() {
 }
 ```
 
-Uma regra: a função sem nome enxerga os parâmetros dela, as outras funções e os módulos importados, mas **não as variáveis do código em volta**. Se precisar de um valor de fora, passe como parâmetro. Se tentar usar, a Jabu avisa no erro.
+### Usando as variáveis de fora
+
+A função sem nome enxerga as variáveis do código em volta:
+
+```jabu
+fn contador(inicio: int): fn(int): int {
+    return fn(passo: int): int { return inicio + passo }
+}
+
+fn main() {
+    let saudacao = "Olá"
+    let cumprimentar = fn(nome: str) { print("{saudacao}, {nome}!") }
+    cumprimentar("Ana")
+
+    let mais = contador(100)
+    print(mais(1))
+}
+```
+
+Ela guarda uma cópia de cada variável no momento em que é criada. Se a variável mudar depois, a função continua com o valor de antes, e dentro dela essas variáveis não mudam: pra mudar algo, devolva o valor novo com `return`.
 
 ## Dizendo o nome do valor
 

@@ -1,1 +1,1 @@
-tests/anon_fn_errors.jabu:4: error: unknown name 'prefixo'. A fn(...) { } written inside other code can't use the variables around it: pass it as a parameter
+tests/anon_fn_errors.jabu:4: error: unknown name 'sufixo'
