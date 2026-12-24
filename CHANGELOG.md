@@ -3,6 +3,12 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.15.1
+
+### Fixed
+
+- On Windows, `jabu run` failed with `tcc: error: undefined symbol 'GetTickCount64'` in programs that use `time.clock()` (and `jabu/time` through other libs). The tcc that comes with Jabu doesn't know that function, so the runtime now looks it up when the program starts, and falls back to `GetTickCount` on very old Windows.
+
 ## 1.15.0
 
 ### Added

@@ -13,7 +13,10 @@
 typedef struct { unsigned long low; unsigned long high; } JabuFileTime;
 void GetSystemTimeAsFileTime(JabuFileTime *time);
 void Sleep(unsigned long milliseconds);
-unsigned long long GetTickCount64(void);
+unsigned long GetTickCount(void);
+void *LoadLibraryA(const char *name);
+typedef void (*JabuTimeProc)(void);
+JabuTimeProc GetProcAddress(void *library, const char *name);
 #endif
 
 static int64_t jabu_std__time__now(void) {
@@ -33,7 +36,17 @@ static int64_t jabu_std__time__now(void) {
    someone changes the system time, so it's the one for measuring. */
 static int64_t jabu_std__time__clock(void) {
 #ifdef _WIN32
-    return (int64_t)GetTickCount64();
+    /* GetTickCount64 is looked up when the program runs: the tcc that comes with Jabu on
+       Windows doesn't know it, and calling it by name fails with "undefined symbol" */
+    static unsigned long long (*tick64)(void) = NULL;
+    static int looked = 0;
+    if (!looked) {
+        looked = 1;
+        void *kernel = LoadLibraryA("kernel32.dll");
+        if (kernel != NULL) tick64 = (unsigned long long (*)(void))GetProcAddress(kernel, "GetTickCount64");
+    }
+    if (tick64 != NULL) return (int64_t)tick64();
+    return (int64_t)GetTickCount();
 #else
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
