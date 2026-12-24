@@ -1,0 +1,12 @@
+import "modules/bot_config.jabu" as settings
+import "@/{config.locations.base}/{config.locations.events}/"
+import "@/{config.locations.base}/{config.locations.commands}/" as cmds
+import "./pasta/tipos.jabu"
+
+fn main() {
+    let bot = tipos.Bot { nome: "Jabuzinho" }
+    for e in events.evento() {
+        print("{e.nome}: {e.rodar(bot)}")
+    }
+    print(cmds.nome().join(", "))
+}

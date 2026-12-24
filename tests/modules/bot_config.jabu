@@ -1,0 +1,19 @@
+// The config of a project, like jabcord.config.jabu: the lib reads its folders while compiling.
+pub struct Locations {
+    base: str
+    events: str
+    commands: str
+}
+
+pub struct Config {
+    locations: Locations
+    prefix: str = "!"
+}
+
+pub const config = Config {
+    locations: { base: "pasta", events: "eventos", commands: "comandos" }
+}
+
+pub const escape = Config {
+    locations: { base: "../fora", events: "eventos", commands: "comandos" }
+}

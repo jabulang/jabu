@@ -3,6 +3,12 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.15.0
+
+### Added
+
+- An import can take folders from a config file of the project, read while compiling: `import "@/{config.locations.commands}/"` uses the text at `locations.commands` of the `pub const config` of a file imported above it. A lib like a Discord bot framework names its config file (`jabcord.config.jabu`), each project writes its folders there, and the lib loads them, like `seyfert.config` in JavaScript. The text must be fixed and stay inside the project, and the errors say which field is missing. A folder imported this way is called by the last name in the braces.
+
 ## 1.14.0
 
 ### Added

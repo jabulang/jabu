@@ -1,0 +1,5 @@
+tests/config_import_errors.jabu:2: error: '{config.locations.nada}' in the import is not written in the const (a field left to its default doesn't count)
+tests/config_import_errors.jabu:3: error: '{config.locations}' in the import is not a fixed text, like "src"
+tests/config_import_errors.jabu:4: error: '{outro.base}' in the import is not a pub const of a file imported above this line
+tests/config_import_errors.jabu:5: error: '{escape.locations.base}' must be a folder inside the project, without '..', '\' or '/' at the start
+tests/config_import_errors.jabu:6: error: '{config.prefix}' in the import is not written in the const (a field left to its default doesn't count)

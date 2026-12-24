@@ -1,0 +1,6 @@
+import "modules/bot_config.jabu" as settings
+import "@/{config.locations.nada}/"
+import "@/{config.locations}/"
+import "@/{outro.base}/"
+import "@/{escape.locations.base}/" as fora
+import "@/{config.prefix}/"

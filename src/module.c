@@ -23,6 +23,7 @@ typedef struct {
     char prefix[128]; /* "" for the main file, "math." for math.jabu */
     int *imports;   /* the module each import of this file points to */
     struct Folder *folders;   /* for import "./eventos/": the modules of the folder */
+    int parsed;     /* 1 once read and parsed, -1 when that failed */
 } Module;
 
 /* The files of a folder import, in alphabetical order. */
@@ -325,6 +326,156 @@ static void load_folder(int index, int i) {
     free(path);
 }
 
+static char *main_text;  /* the editor's text of the main file, when there is one */
+
+/* Reads and parses a module, once. */
+static int parse_module(int i) {
+    if (modules[i].parsed != 0) return modules[i].parsed > 0;
+    modules[i].parsed = -1;
+    Module *module = &modules[i];
+    int is_std = strncmp(module->full, "std:", 4) == 0;
+    if (is_std) {
+        /* Joins the lines of the embedded source. */
+        const char *name = module->full + 4;
+        const char **lines = NULL;
+        for (int s = 0; std_sources[s].name != NULL; s++) {
+            if (strcmp(std_sources[s].name, name) == 0) lines = std_sources[s].lines;
+        }
+        size_t size = 1;
+        for (int l = 0; lines != NULL && lines[l] != NULL; l++) size += strlen(lines[l]);
+        module->source = malloc(size);
+        if (module->source != NULL) {
+            module->source[0] = '\0';
+            for (int l = 0; lines != NULL && lines[l] != NULL; l++) strcat(module->source, lines[l]);
+        }
+    } else if (i == 0 && main_text != NULL) {
+        module->source = main_text;
+        main_text = NULL;
+    } else {
+        module->source = read_file(module->path);
+    }
+    if (module->source == NULL) {
+        fprintf(stderr, "error: could not read %s\n", module->path);
+        had_error = 1;
+        return 0;
+    }
+    if (!parse_program(module->source, module->path, arena, &module->program)) {
+        had_error = 1;
+        return 0;
+    }
+    for (int f = 0; f < module->program.fn_count && !is_std; f++) {
+        if (module->program.fns[f].is_extern) {
+            error(module, module->program.fns[f].name.line, "'extern' is only for the standard library%s%s", "", "");
+        }
+    }
+    modules[i].parsed = 1;
+    return 1;
+}
+
+/* The text at config.locations.base: a pub const of a module this file imported before
+   import number i, followed field by field. It must end in a fixed text. */
+static const Expr *const_value(int index, int i, const char *ref, int length, const char **why) {
+    Module *module = &modules[index];
+    int first = 0;
+    while (first < length && ref[first] != '.') first++;
+    for (int j = 0; j < i; j++) {
+        int m = module->imports[j];
+        if (m < 0 || module->program.imports[j].is_folder || !parse_module(m)) continue;
+        module = &modules[index];
+        const Program *other = &modules[m].program;
+        for (int f = 0; f < other->fn_count; f++) {
+            const FnDecl *fn = &other->fns[f];
+            if (!fn->is_const || !fn->is_pub || fn->name.length != first || memcmp(fn->name.start, ref, (size_t)first) != 0) continue;
+            const Expr *value = fn->body.count > 0 ? fn->body.items[0]->value : NULL;
+            int at = first;
+            while (value != NULL && at < length) {
+                int from = at + 1, to = from;
+                while (to < length && ref[to] != '.') to++;
+                const Expr *next = NULL;
+                for (int k = 0; k < value->arg_count && next == NULL; k++) {
+                    if (value->kind == EXPR_STRUCT && value->names != NULL && value->names[k].length == to - from &&
+                        memcmp(value->names[k].start, ref + from, (size_t)(to - from)) == 0) next = value->args[k];
+                    if (value->kind == EXPR_MAP && value->keys != NULL) {
+                        /* {"base": "src"}, or { base: "src" } before it becomes a struct */
+                        const Token *key = &value->keys[k]->token;
+                        int quoted = value->keys[k]->kind == EXPR_STRING;
+                        if ((quoted || value->keys[k]->kind == EXPR_NAME) && key->length - 2 * quoted == to - from &&
+                            memcmp(key->start + quoted, ref + from, (size_t)(to - from)) == 0) next = value->args[k];
+                    }
+                }
+                value = next;
+                at = to;
+            }
+            if (value == NULL) {
+                *why = "is not written in the const (a field left to its default doesn't count)";
+                return NULL;
+            }
+            if (value->kind != EXPR_STRING) {
+                *why = "is not a fixed text, like \"src\"";
+                return NULL;
+            }
+            return value;
+        }
+    }
+    *why = "is not a pub const of a file imported above this line";
+    return NULL;
+}
+
+/* import "@/{config.locations.base}/{config.locations.commands}/" with the texts in place.
+   The folders come from the project's config, read while compiling. */
+static int fill_import(int index, int i) {
+    Module *module = &modules[index];
+    Import *import = &module->program.imports[i];
+    if (memchr(import->path.start, '{', (size_t)import->path.length) == NULL) return 1;
+    char out[1024];
+    size_t length = 0;
+    for (int p = 0; p < import->path.length;) {
+        char c = import->path.start[p];
+        if (c != '{') {
+            if (length + 1 < sizeof(out)) out[length++] = c;
+            p++;
+            continue;
+        }
+        int end = p + 1;
+        while (end < import->path.length && import->path.start[end] != '}') end++;
+        char ref[200];
+        snprintf(ref, sizeof(ref), "%.*s", end - p - 1, import->path.start + p + 1);
+        if (end >= import->path.length) {
+            error(module, import->path.line, "the '{' of '%s' in the import has no '}'%s", ref, "");
+            return 0;
+        }
+        const char *why = "";
+        const Expr *value = const_value(index, i, ref, end - p - 1, &why);
+        module = &modules[index];
+        import = &module->program.imports[i];
+        if (value == NULL) {
+            error(module, import->path.line, "'{%s}' in the import %s", ref, why);
+            return 0;
+        }
+        const char *text = value->token.start + 1;
+        int size = value->token.length - 2;
+        for (int k = 0; k < size; k++) {
+            int dots = text[k] == '.' && k + 1 < size && text[k + 1] == '.' && (k == 0 || text[k - 1] == '/') &&
+                       (k + 2 == size || text[k + 2] == '/');
+            if (text[k] == '\\' || dots || (k == 0 && text[k] == '/')) {
+                error(module, import->path.line, "'{%s}' must be a folder inside the project, without '..', '\\' or '/' at the start%s", ref, "");
+                return 0;
+            }
+        }
+        if (length + (size_t)size < sizeof(out)) {
+            memcpy(out + length, text, (size_t)size);
+            length += (size_t)size;
+        }
+        p = end + 1;
+    }
+    char *copy = arena_alloc(arena, length + 1);
+    memcpy(copy, out, length);
+    copy[length] = '\0';
+    import->path.start = copy;
+    import->path.length = (int)length;
+    return 1;
+}
+
 static void load_imports(int index) {
     Module *module = &modules[index];
     Program *program = &module->program;
@@ -345,6 +496,11 @@ static void load_imports(int index) {
                 error(module, import->path.line, "module '%s' is imported twice%s", name, "");
             }
         }
+
+        if (!fill_import(index, i)) continue;
+        module = &modules[index];
+        program = &module->program;
+        import = &program->imports[i];
 
         if (import->is_folder) {
             load_folder(index, i);
@@ -964,42 +1120,7 @@ int load_program(const char *path, Arena *program_arena, Program *program) {
 
     /* Each module can add more modules to the list while it is loaded. */
     for (int i = 0; i < module_count; i++) {
-        Module *module = &modules[i];
-        int is_std = strncmp(module->full, "std:", 4) == 0;
-        if (is_std) {
-            /* Joins the lines of the embedded source. */
-            const char *name = module->full + 4;
-            const char **lines = NULL;
-            for (int s = 0; std_sources[s].name != NULL; s++) {
-                if (strcmp(std_sources[s].name, name) == 0) lines = std_sources[s].lines;
-            }
-            size_t size = 1;
-            for (int l = 0; lines != NULL && lines[l] != NULL; l++) size += strlen(lines[l]);
-            module->source = malloc(size);
-            if (module->source != NULL) {
-                module->source[0] = '\0';
-                for (int l = 0; lines != NULL && lines[l] != NULL; l++) strcat(module->source, lines[l]);
-            }
-        } else if (i == 0 && main_text != NULL) {
-            module->source = main_text;
-            main_text = NULL;
-        } else {
-            module->source = read_file(module->path);
-        }
-        if (module->source == NULL) {
-            fprintf(stderr, "error: could not read %s\n", module->path);
-            had_error = 1;
-            continue;
-        }
-        if (!parse_program(module->source, module->path, arena, &module->program)) {
-            had_error = 1;
-            continue;
-        }
-        for (int f = 0; f < module->program.fn_count && !is_std; f++) {
-            if (module->program.fns[f].is_extern) {
-                error(module, module->program.fns[f].name.line, "'extern' is only for the standard library%s%s", "", "");
-            }
-        }
+        if (!parse_module(i)) continue;
         load_imports(i);
     }
     if (had_error) return 0;

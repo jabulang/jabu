@@ -906,6 +906,15 @@ static void parse_import(Parser *parser, Import *import) {
         }
     }
     if (name.length > 5 && memcmp(name.start + name.length - 5, ".jabu", 5) == 0) name.length -= 5;
+    /* import "@/{config.locations.commands}/": called by the last name inside the braces */
+    if (name.length > 2 && name.start[0] == '{' && name.start[name.length - 1] == '}') {
+        int from = 1;
+        for (int i = 1; i < name.length - 1; i++) {
+            if (name.start[i] == '.') from = i + 1;
+        }
+        name.start += from;
+        name.length -= from + 1;
+    }
     int renamed = 0;
     if (match(parser, TOKEN_AS)) {
         expect(parser, TOKEN_IDENT, "expected a name after 'as'");
