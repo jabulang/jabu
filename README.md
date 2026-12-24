@@ -130,7 +130,7 @@ Veja a lista e como publicar o seu em [jabulang/packages](https://github.com/jab
 | Memória | liberada sozinha por um coletor de lixo, como no Go |
 | Texto | `"Olá, {nome}!"`, `.split()`, `.replace()`, `.slice()`, `.index_of()`, `.to_int()`, `.join()` e mais |
 | Entrada e saída | `print(x)` e `input("pergunta")` |
-| Módulos | `import math`, `import lib/math as m`, `import math: dobro`, e `pub fn` para exportar |
+| Módulos | `import math`, `import lib/math as m`, `import math: dobro`, `pub fn` para exportar e `pub import` pra lib com vários arquivos |
 | Formatação | `jabu fmt`, e `jabu fmt --check` pra CI |
 | Testes | `test "soma" { check_equal(soma(1, 2), 3) }` e `jabu test` |
 | Pacotes | `jabu install nome`, `import nome`, e um `jabu.json` com as dependências |
@@ -138,6 +138,7 @@ Veja a lista e como publicar o seu em [jabulang/packages](https://github.com/jab
 | JSON | `import jabu/json`, `json.parse(texto)?`, `json.encode(valor)` |
 | Web | `import jabu/http`, servidor com rotas e `http.fetch` para chamar APIs |
 | WebSocket | `import jabu/ws`, `ws.connect("wss://...")`, `ws.send`, `ws.receive` |
+| TCP e UDP | `import jabu/net`, `net.connect(host, porta, tls: true)`, `net.listen`, `net.udp`, com `jabu/bytes` |
 | Tempo e ambiente | `jabu/time` (`now`, `sleep`, `format`) e `jabu/env` (`get`, `args`) |
 
 ## Uma API em Jabu

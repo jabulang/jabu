@@ -1121,8 +1121,9 @@ int parse_program(const char *source, const char *path, Arena *arena, Program *p
             parser.panic = 0;
             continue;
         }
-        if ((is_pub || is_extern) && !check(&parser, TOKEN_FN) && !check(&parser, TOKEN_STRUCT)) {
-            error_at(&parser, parser.current, "expected 'fn', 'struct' or 'const' after 'pub'");
+        if ((is_pub || is_extern) && !check(&parser, TOKEN_FN) && !check(&parser, TOKEN_STRUCT) &&
+            !(is_pub && !is_extern && check(&parser, TOKEN_IMPORT))) {
+            error_at(&parser, parser.current, "expected 'fn', 'struct', 'const' or 'import' after 'pub'");
         }
         if (is_extern && !check(&parser, TOKEN_FN)) {
             error_at(&parser, parser.current, "expected 'fn' after 'extern'");
@@ -1134,7 +1135,8 @@ int parse_program(const char *source, const char *path, Arena *arena, Program *p
             parse_fn(&parser, &program->fns[program->fn_count++]);
         } else if (match(&parser, TOKEN_IMPORT)) {
             program->imports = grow(&parser, program->imports, program->import_count, &import_capacity, sizeof(Import));
-            parse_import(&parser, &program->imports[program->import_count++]);
+            parse_import(&parser, &program->imports[program->import_count]);
+            program->imports[program->import_count++].is_pub = is_pub;
         } else if (match(&parser, TOKEN_STRUCT)) {
             program->structs = grow(&parser, program->structs, program->struct_count, &struct_capacity, sizeof(StructDecl));
             program->structs[program->struct_count].is_pub = is_pub;

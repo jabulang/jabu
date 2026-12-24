@@ -8,6 +8,8 @@
 //   let token = crypto.random_hex(32)
 //   let id = crypto.uuid()
 
+import jabu/bytes as binary
+
 extern fn hash(kind: int, text: str): str
 extern fn hmac(kind: int, key: str, text: str): str
 extern fn base64_encode(text: str, url: bool): str
@@ -18,6 +20,10 @@ extern fn random_hex_raw(bytes: int): str
 extern fn random_int_raw(low: int, high: int): int
 extern fn uuid_raw(): str
 extern fn ed25519_verify_raw(public_key: str, message: str, signature: str): bool
+extern fn hash_bytes_raw(kind: int, data: int): int
+extern fn hmac_bytes_raw(kind: int, key: int, data: int): int
+extern fn pbkdf2_raw(kind: int, password: int, salt: int, iterations: int, length: int): int
+extern fn random_bytes_raw(count: int): int
 extern fn failed(): bool
 extern fn error_text(): str
 
@@ -121,4 +127,42 @@ pub fn ed25519_verify(public_key: str, message: str, signature: str): bool ! str
         return error(error_text())
     }
     return valid
+}
+
+// ---- the same over bytes, for protocols that need the raw result (SCRAM logins, JWT) ----
+
+// SHA-256 of bytes, as 32 bytes (sha256 gives hex text).
+pub fn sha256_bytes(data: binary.Bytes): binary.Bytes {
+    return binary.Bytes { id: hash_bytes_raw(1, data.id) }
+}
+
+pub fn sha1_bytes(data: binary.Bytes): binary.Bytes {
+    return binary.Bytes { id: hash_bytes_raw(3, data.id) }
+}
+
+pub fn md5_bytes(data: binary.Bytes): binary.Bytes {
+    return binary.Bytes { id: hash_bytes_raw(4, data.id) }
+}
+
+pub fn hmac_sha256_bytes(key: binary.Bytes, data: binary.Bytes): binary.Bytes {
+    return binary.Bytes { id: hmac_bytes_raw(1, key.id, data.id) }
+}
+
+pub fn hmac_sha1_bytes(key: binary.Bytes, data: binary.Bytes): binary.Bytes {
+    return binary.Bytes { id: hmac_bytes_raw(3, key.id, data.id) }
+}
+
+// PBKDF2 with HMAC-SHA-256: a key from a password, made slow on purpose with many iterations,
+// so a stolen hash is hard to break. It's what the SCRAM logins of PostgreSQL and MongoDB use.
+pub fn pbkdf2_sha256(password: binary.Bytes, salt: binary.Bytes, iterations: int, length: int = 32): binary.Bytes ! str {
+    let id = pbkdf2_raw(1, password.id, salt.id, iterations, length)
+    if failed() {
+        return error(error_text())
+    }
+    return binary.Bytes { id: id }
+}
+
+// count random bytes, from the system's secure source.
+pub fn random_bytes(count: int): binary.Bytes {
+    return binary.Bytes { id: random_bytes_raw(count) }
 }

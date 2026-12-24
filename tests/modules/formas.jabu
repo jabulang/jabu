@@ -1,0 +1,17 @@
+pub struct Circulo {
+    raio: int
+}
+
+pub struct Quadrado {
+    lado: int
+}
+
+pub fn area(f: Circulo | Quadrado): int {
+    if f is Circulo {
+        return 3 * f.raio * f.raio
+    }
+    if f is Quadrado {
+        return f.lado * f.lado
+    }
+    return 0
+}

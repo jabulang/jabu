@@ -3,6 +3,20 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.16.0
+
+### Added
+
+- `jabu/net`: TCP and UDP. `net.connect(host, port)` with an optional timeout and `tls: true` (the certificate is checked, or with `verify: false` only encrypted, for your own servers; OpenSSL on Linux and macOS), `start_tls` for protocols that upgrade on the way (PostgreSQL, MySQL, SMTP), `read`, `read_exact(n)` and `read_line` that keep what is left for the next read, `net.listen` and `accept` for servers, `net.wait` and `net.wait_any` to serve many clients from one program without threads, and `net.udp` with `send_to` and `receive`. On Windows it works without TLS for now.
+- `jabu/bytes`: a block of bytes that grows, one byte of memory per byte and zero bytes included, with numbers in big and little endian (`add_u32`, `u32`, `i32_le`...), texts ended by a zero byte, `slice`, `find`, `drop`, `hex` and `base64`. It's what `jabu/net` reads and writes.
+- `jabu/crypto` over bytes, for login protocols and signatures: `sha256_bytes`, `sha1_bytes`, `md5_bytes`, `hmac_sha256_bytes`, `hmac_sha1_bytes`, `pbkdf2_sha256` (in C, since it is thousands of HMACs) and `random_bytes`.
+
+### Fixed
+
+- `x is Type` inside a module, with a struct of that module, said the type didn't exist.
+- The error for a `jabu/...` that doesn't exist listed the standard library by hand, and it was out of date. Now the list comes from the modules that exist.
+- `pub import`, so a lib split in many files can be used with one import, like `export ... from` in JavaScript. With `pub import "./client.jabu"` and `pub import "./types/"` in `jabcord.jabu`, whoever uses it writes `jabcord.new_client(...)` and `jabcord.Config {}` (or `import jabcord: Config`), even though those are in other files of the lib. What has no `pub` stays private, and files imported without `pub` stay for the lib only.
+
 ## 1.15.1
 
 ### Fixed

@@ -1,0 +1,55 @@
+import jabu/bytes
+import jabu/net
+
+fn main() {
+    let server = net.listen(4801, "127.0.0.1") catch e {
+        print(e)
+        return
+    }
+    let client = net.connect("127.0.0.1", 4801) catch e {
+        print(e)
+        return
+    }
+    let other = net.accept(server, 1000) ?? client
+    print(other.peer().starts_with("127.0.0.1:"))
+    client.write_text("ola\r\nmundo\n") catch e { print(e) }
+    print(other.read_line() catch "?")
+    print(other.read_line() catch "?")
+    let msg = bytes.new().add_u32(5).add_text("jabu!")
+    client.write(msg) catch e { print(e) }
+    let size = (other.read_exact(4) catch bytes.new()).u32(0) catch 0
+    print((other.read_exact(size) catch bytes.new()).text() catch "?")
+    // wait: nothing yet, then something
+    print(net.wait([other], 50) ?? -1)
+    client.write_text("x") catch e { print(e) }
+    print(net.wait([client, other], 1000) ?? -1)
+    print((other.read() catch bytes.new()).text() catch "?")
+    print(net.wait_any(server, [other], 50) ?? -9)
+    let third = net.connect("127.0.0.1", 4801) catch client
+    print(net.wait_any(server, [other], 1000) ?? -9)
+    let t2 = net.accept(server, 0) ?? client
+    print(t2.id != client.id)
+    other.read(100) catch e { print(e) }
+    client.close()
+    other.read(1000) catch e { print(e) }
+    net.connect("127.0.0.1", 4899, 500) catch e { print(e) }
+    net.connect("naoexiste.invalid", 80, 500) catch e { print(e) }
+    net.listen(4801, "127.0.0.1") catch e { print(e) }
+    server.stop()
+    third.close()
+
+    let a = net.udp(4802, "127.0.0.1") catch e {
+        print(e)
+        return
+    }
+    let b = net.udp(0, "127.0.0.1") catch a
+    b.send_to("127.0.0.1", 4802, bytes.from_text("pacote")) catch e { print(e) }
+    let p = a.receive(1000) catch e {
+        print(e)
+        return
+    }
+    print("{p.data.text() catch "?"} {p.host} {p.port > 0}")
+    a.send_to(p.host, p.port, bytes.from_text("volta")) catch e { print(e) }
+    print((b.receive(1000) catch p).data.text() catch "?")
+    a.receive(50) catch e { print(e) }
+}

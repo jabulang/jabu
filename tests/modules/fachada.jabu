@@ -1,0 +1,8 @@
+// A lib's main file: what the other files have with 'pub' is reached from here.
+pub import "./api/rest.jabu"
+pub import "../pasta/tipos.jabu"
+import "./dobro.jabu"
+
+pub fn ola(): str {
+    return "ola da fachada"
+}

@@ -5,6 +5,7 @@
 #include "../gc.c"
 #include "../text.c"
 #include "core.c"
+#include "bytes.c"
 #endif
 
 #include <stdio.h>
@@ -353,30 +354,101 @@ static const char *jabu_std__crypto__hash(int64_t kind, const char *text) {
 }
 
 /* HMAC (RFC 2104): a hash that only who knows the key can make. */
-static const char *jabu_std__crypto__hmac(int64_t kind, const char *key, const char *text) {
+/* HMAC over bytes of any kind (zero bytes too). Gives the size of the result in out. */
+static size_t jabu_crypto_hmac(int kind, const jabu_u8 *key, size_t key_size, const jabu_u8 *text, size_t text_size, jabu_u8 out[64]) {
     size_t block = kind == 2 ? 128 : 64;
     jabu_u8 key_block[128] = { 0 };
-    size_t key_size = strlen(key);
     if (key_size > block) {
-        jabu_crypto_digest((int)kind, (const jabu_u8 *)key, key_size, key_block);
+        jabu_crypto_digest(kind, key, key_size, key_block);
     } else {
         memcpy(key_block, key, key_size);
     }
-    size_t text_size = strlen(text);
     jabu_u8 *inner = malloc(block + text_size);
-    if (inner == NULL) return "";
+    if (inner == NULL) return 0;
     for (size_t i = 0; i < block; i++) inner[i] = key_block[i] ^ 0x36;
     memcpy(inner + block, text, text_size);
     jabu_u8 inner_hash[64];
-    size_t hash_size = jabu_crypto_digest((int)kind, inner, block + text_size, inner_hash);
+    size_t hash_size = jabu_crypto_digest(kind, inner, block + text_size, inner_hash);
     free(inner);
 
     jabu_u8 outer[128 + 64];
     for (size_t i = 0; i < block; i++) outer[i] = key_block[i] ^ 0x5c;
     memcpy(outer + block, inner_hash, hash_size);
+    jabu_crypto_digest(kind, outer, block + hash_size, out);
+    return hash_size;
+}
+
+static const char *jabu_std__crypto__hmac(int64_t kind, const char *key, const char *text) {
     jabu_u8 out[64];
-    jabu_crypto_digest((int)kind, outer, block + hash_size, out);
-    return jabu_crypto_hex(out, hash_size);
+    size_t size = jabu_crypto_hmac((int)kind, (const jabu_u8 *)key, strlen(key), (const jabu_u8 *)text, strlen(text), out);
+    if (size == 0) return "";
+    return jabu_crypto_hex(out, size);
+}
+
+static void jabu_crypto_fill(jabu_u8 *out, size_t size);
+
+/* The same over jabu/bytes, for protocols that need the raw result (SCRAM, JWT, signatures). */
+static int64_t jabu_crypto_bytes_of(const jabu_u8 *data, size_t size) {
+    int64_t id = jabu_std__bytes__new_raw((int64_t)size);
+    memcpy(jabu_bytes_room(jabu_bytes(id), (int64_t)size), data, size);
+    return id;
+}
+
+static int64_t jabu_std__crypto__hash_bytes_raw(int64_t kind, int64_t data) {
+    JabuBytes *b = jabu_bytes(data);
+    jabu_u8 out[64];
+    size_t size = jabu_crypto_digest((int)kind, b->data, (size_t)b->length, out);
+    return jabu_crypto_bytes_of(out, size);
+}
+
+static int64_t jabu_std__crypto__hmac_bytes_raw(int64_t kind, int64_t key, int64_t data) {
+    JabuBytes *k = jabu_bytes(key), *d = jabu_bytes(data);
+    jabu_u8 out[64];
+    size_t size = jabu_crypto_hmac((int)kind, k->data, (size_t)k->length, d->data, (size_t)d->length, out);
+    return jabu_crypto_bytes_of(out, size);
+}
+
+/* PBKDF2 (RFC 8018) with HMAC: the slow key from a password that SCRAM logins use.
+ * Done in C because it is thousands of HMACs in a row. */
+static int64_t jabu_std__crypto__pbkdf2_raw(int64_t kind, int64_t password, int64_t salt, int64_t iterations, int64_t length) {
+    jabu_std_ok();
+    JabuBytes *p = jabu_bytes(password), *s = jabu_bytes(salt);
+    if (iterations < 1 || length < 1 || length > 1024) {
+        jabu_std_fail("pbkdf2 needs at least 1 iteration and a length from 1 to 1024");
+        return jabu_std__bytes__new_raw(1);
+    }
+    int64_t id = jabu_std__bytes__new_raw(length);
+    jabu_u8 *salted = malloc((size_t)s->length + 4);
+    if (salted == NULL) return id;
+    memcpy(salted, s->data, (size_t)s->length);
+    for (uint32_t block = 1; jabu_bytes(id)->length < length; block++) {
+        salted[s->length] = (jabu_u8)(block >> 24);
+        salted[s->length + 1] = (jabu_u8)(block >> 16);
+        salted[s->length + 2] = (jabu_u8)(block >> 8);
+        salted[s->length + 3] = (jabu_u8)block;
+        jabu_u8 u[64], t[64];
+        size_t size = jabu_crypto_hmac((int)kind, p->data, (size_t)p->length, salted, (size_t)s->length + 4, u);
+        memcpy(t, u, size);
+        for (int64_t i = 1; i < iterations; i++) {
+            jabu_crypto_hmac((int)kind, p->data, (size_t)p->length, u, size, u);
+            for (size_t k = 0; k < size; k++) t[k] ^= u[k];
+        }
+        int64_t take = length - jabu_bytes(id)->length;
+        if (take > (int64_t)size) take = (int64_t)size;
+        memcpy(jabu_bytes_room(jabu_bytes(id), take), t, (size_t)take);
+    }
+    free(salted);
+    return id;
+}
+
+static int64_t jabu_std__crypto__random_bytes_raw(int64_t count) {
+    if (count < 0) count = 0;
+    jabu_u8 *data = malloc((size_t)count + 1);
+    if (data == NULL) return jabu_std__bytes__new_raw(1);
+    jabu_crypto_fill(data, (size_t)count);
+    int64_t id = jabu_crypto_bytes_of(data, (size_t)count);
+    free(data);
+    return id;
 }
 
 /* Base64 (RFC 4648); url = 1 uses - and _ and leaves out the = at the end. */

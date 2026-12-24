@@ -1,0 +1,14 @@
+import jabu/bytes
+import jabu/crypto
+fn main() {
+    // RFC 7914 test vector: PBKDF2-HMAC-SHA256 passwd/salt 1 iteration, 64 bytes
+    let k = crypto.pbkdf2_sha256(bytes.from_text("passwd"), bytes.from_text("salt"), 1, 64) catch bytes.new()
+    print(k.hex())
+    let k2 = crypto.pbkdf2_sha256(bytes.from_text("password"), bytes.from_text("salt"), 4096, 32) catch bytes.new()
+    print(k2.hex())
+    print(crypto.hmac_sha256_bytes(bytes.from_text("key"), bytes.from_text("The quick brown fox jumps over the lazy dog")).hex())
+    print(crypto.hmac_sha256("key", "The quick brown fox jumps over the lazy dog"))
+    print(crypto.sha256_bytes(bytes.from_text("abc")).hex() == crypto.sha256("abc"))
+    print(crypto.random_bytes(16).length())
+    print(bytes.from_list([255, 15, 1]).xor(bytes.from_list([15, 15])).hex())
+}

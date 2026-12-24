@@ -1,0 +1,30 @@
+import jabu/bytes
+
+fn main() {
+    let b = bytes.new()
+    b.add(1).add_u32(1234).add_text("oi")
+    print(b.hex())
+    print(b.u32(1) catch 0)
+    print(b.length())
+    b.add_u16_le(513).add_u32(4294967295)
+    print("{b.u16_le(7) catch 0} {b.u32(9) catch 0} {b.i32(9) catch 0}")
+    b.u32(20) catch e { print(e) }
+    let c = bytes.from_text("PING\r\n")
+    print("{c.find_text("\r\n")} {c.text(0, 4) catch "?"}")
+    let z = bytes.new().add_cstring("user").add_cstring("pires")
+    print("{z.cstring(0) catch "?"} {z.cstring(5) catch "?"} {z.hex()}")
+    z.text() catch e { print(e) }
+    let l = bytes.from_list([0, 255, 16])
+    print("{l.hex()} {l.base64()} {(bytes.from_base64(l.base64()) catch l).equal(l)}")
+    let s = c.slice(2, 2)
+    print(s.text() catch "?")
+    c.drop(4)
+    print(c.hex())
+    print(bytes.from_list([200]).at(0) catch 0)
+    let big = bytes.new()
+    for i in 0 to 99999 {
+        big.add(i % 256)
+    }
+    print("{big.length()} {big.at(99999) catch 0}")
+    print(bytes.from_text("ab").list())
+}

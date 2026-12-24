@@ -522,7 +522,16 @@ static void load_imports(int index) {
                 if (strcmp(std_sources[s].name, std_name) == 0) known = 1;
             }
             if (!known) {
-                error(module, import->path.line, "there is no %s (the standard library has fs, time, env, http, json, ws, term, crypto and image)%s", written, "");
+                /* the list comes from the modules built in, so it never gets out of date */
+                char names[400] = "";
+                int count = 0;
+                for (int k = 0; std_sources[k].name != NULL; k++) count++;
+                for (int k = 0; k < count; k++) {
+                    size_t used = strlen(names);
+                    snprintf(names + used, sizeof(names) - used, "%s%s", k == 0 ? "" : k == count - 1 ? " and " : ", ",
+                             std_sources[k].name);
+                }
+                error(module, import->path.line, "there is no %s (the standard library has %s)", written, names);
                 continue;
             }
             char key[80];
@@ -619,6 +628,36 @@ static int own_struct(const Module *module, const char *start, int length) {
     return find_struct(module, start, length) != NULL;
 }
 
+/* The module that has this name: target itself, or one it brings with 'pub import',
+   so "import jabcord" reaches jabcord.Config written in jabcord/config.jabu. */
+static int owner(int target, const char *name, int length, int depth) {
+    if (find_fn(&modules[target], name, length) != NULL || find_struct(&modules[target], name, length) != NULL) return target;
+    if (depth > 8) return -1;
+    const Program *program = &modules[target].program;
+    for (int i = 0; i < program->import_count; i++) {
+        if (!program->imports[i].is_pub || modules[target].imports == NULL) continue;
+        if (program->imports[i].is_folder) {
+            const Folder *folder = &modules[target].folders[i];
+            for (int f = 0; f < folder->count; f++) {
+                int found = owner(folder->items[f], name, length, depth + 1);
+                if (found >= 0) return found;
+            }
+            continue;
+        }
+        int inner = modules[target].imports[i];
+        if (inner < 0) continue;
+        int found = owner(inner, name, length, depth + 1);
+        if (found >= 0) return found;
+    }
+    return -1;
+}
+
+/* owner(), or target itself when nobody has the name, so the usual errors say where it was looked for. */
+static int owner_or(int target, const char *name, int length) {
+    int found = owner(target, name, length, 0);
+    return found >= 0 ? found : target;
+}
+
 /* Something from another module can only be used if it is marked with 'pub'. */
 static void check_public(const Module *module, int target, const char *qualifier, int qualifier_length,
                          const char *name, int length, int line) {
@@ -664,7 +703,7 @@ static int picked(const Module *module, const char *start, int length, Token *or
         for (int p = 0; p < import->pick_count; p++) {
             if (same(import->aliases[p], start, length) && module->imports[i] >= 0) {
                 *original = import->picks[p];
-                return module->imports[i];
+                return owner_or(module->imports[i], original->start, original->length);
             }
         }
     }
@@ -676,11 +715,11 @@ static void check_picks(const Module *module) {
     const Program *program = &module->program;
     for (int i = 0; i < program->import_count; i++) {
         const Import *import = &program->imports[i];
-        int target = module->imports[i];
-        if (target < 0) continue;
+        if (module->imports[i] < 0) continue;
         for (int p = 0; p < import->pick_count; p++) {
             Token pick = import->picks[p];
             Token alias = import->aliases[p];
+            int target = owner_or(module->imports[i], pick.start, pick.length);
             char name[100];
             char where[100];
             snprintf(name, sizeof(name), "%.*s", pick.length, pick.start);
@@ -761,6 +800,7 @@ static Token rename_type_name(const Module *module, Token name) {
         return name;
     }
     int length = (int)(name.start + name.length - after);
+    target = owner_or(target, after, length);
     check_public(module, target, name.start, (int)(end - name.start), after, length, name.line);
     return make_token(modules[target].prefix, after, length, name.line);
 }
@@ -920,6 +960,7 @@ static void rename_expr(const Module *module, Expr *expr) {
         int target = imported(module, qualifier.start, qualifier.length);
         if (target >= 0) {
             Token name = expr->token;
+            target = owner_or(target, name.start, name.length);
             check_public(module, target, qualifier.start, qualifier.length, name.start, name.length, name.line);
             expr->kind = EXPR_NAME;
             expr->token = make_token(modules[target].prefix, name.start, name.length, name.line);
@@ -976,6 +1017,10 @@ static void rename_expr(const Module *module, Expr *expr) {
     }
     if (expr->kind == EXPR_STRUCT) {
         expr->token = rename_type_name(module, expr->token);
+    }
+    if (expr->kind == EXPR_IS) {
+        /* x is Ponto, in a module: Ponto is this module's (or an imported one's) */
+        expr->name = rename_type(module, expr->name);
     }
 }
 

@@ -1,0 +1,12 @@
+import "modules/fachada.jabu"
+import "modules/fachada.jabu": Bot as Robo
+
+fn main() {
+    print(fachada.ola())
+    print(fachada.answer())
+    let bot = fachada.Bot { nome: "Jabuzinho" }
+    let outro = Robo { nome: "Robo" }
+    print("{bot.nome} {outro.nome}")
+    let e = fachada.Evento { nome: "ready", rodar: fn(b: fachada.Bot): str { return "{b.nome} ligou" } }
+    print(e.rodar(bot))
+}

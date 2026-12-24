@@ -30,6 +30,8 @@ Já vem com a Jabu. É só dar `import`:
 - [jabu/json](std/json.md): ler e montar JSON
 - [jabu/http](std/http.md): criar uma API e chamar outras
 - [jabu/ws](std/ws.md): WebSocket, pra bots e tempo real
+- [jabu/net](std/net.md): TCP e UDP, com TLS, servidor e vários clientes de uma vez
+- [jabu/bytes](std/bytes.md): bytes de verdade, pra protocolos e arquivos binários
 - [jabu/term](std/term.md): teclas uma a uma, cores e cursor, pra menus e jogos no terminal
 - [jabu/crypto](std/crypto.md): SHA-256, HMAC, base64, números aleatórios seguros, UUID e Ed25519
 - [jabu/image](std/image.md): abrir, redimensionar, girar, filtros, EXIF e PNG menor, e ler as cores dos pixels

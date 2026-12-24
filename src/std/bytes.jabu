@@ -1,0 +1,276 @@
+// jabu/bytes: a block of bytes that grows, for network protocols, files and anything binary.
+// One byte takes one byte of memory (a [int] takes eight), and zero bytes are fine.
+//
+//   import jabu/bytes
+//
+//   fn main() {
+//       let b = bytes.new()
+//       b.add(1)
+//       b.add_u32(1234)          // 4 bytes, big endian (the order of the network)
+//       b.add_text("oi")
+//       print(b.hex())           // 01000004d26f69
+//       print(b.u32(1) catch 0)  // 1234
+//   }
+//
+// The value is a handle: copying it to another variable gives the same bytes, so adding
+// through one shows in the other. Use copy() for separate bytes. Compare with equal(),
+// because == says whether they are the same block.
+
+extern fn new_raw(capacity: int): int
+extern fn add_raw(id: int, value: int, size: int, little: bool)
+extern fn add_text_raw(id: int, text: str)
+extern fn add_bytes_raw(id: int, other: int, from: int, count: int)
+extern fn length_raw(id: int): int
+extern fn get_raw(id: int, at: int, size: int, little: bool, sign: bool): int
+extern fn set_raw(id: int, at: int, value: int)
+extern fn text_raw(id: int, from: int, count: int): str
+extern fn find_raw(id: int, other: int, from: int): int
+extern fn drop_raw(id: int, count: int)
+extern fn clear_raw(id: int)
+extern fn equal_raw(a: int, b: int): bool
+extern fn hex_raw(id: int): str
+extern fn base64_raw(id: int): str
+extern fn from_base64_raw(text: str): int
+extern fn xor_raw(a: int, b: int): int
+extern fn failed(): bool
+extern fn error_text(): str
+
+pub struct Bytes {
+    id: int
+}
+
+// Empty bytes.
+pub fn new(): Bytes {
+    return Bytes { id: new_raw(64) }
+}
+
+// The bytes of a text (UTF-8).
+pub fn from_text(text: str): Bytes {
+    let b = Bytes { id: new_raw(text.length + 1) }
+    add_text_raw(b.id, text)
+    return b
+}
+
+// From a list of numbers from 0 to 255, like the ones fs.read_bytes gives.
+pub fn from_list(list: [int]): Bytes {
+    let b = Bytes { id: new_raw(list.length) }
+    for n in list {
+        add_raw(b.id, n, 1, false)
+    }
+    return b
+}
+
+pub fn from_base64(text: str): Bytes ! str {
+    let id = from_base64_raw(text)
+    if failed() {
+        return error(error_text())
+    }
+    return Bytes { id: id }
+}
+
+// How many bytes there are.
+pub fn length(b: Bytes): int {
+    return length_raw(b.id)
+}
+
+// Adds one byte (0 to 255).
+pub fn add(b: Bytes, value: int): Bytes {
+    add_raw(b.id, value, 1, false)
+    return b
+}
+
+// Adds a number in 2, 4 or 8 bytes, big endian: the order network protocols use.
+pub fn add_u16(b: Bytes, value: int): Bytes {
+    add_raw(b.id, value, 2, false)
+    return b
+}
+
+pub fn add_u32(b: Bytes, value: int): Bytes {
+    add_raw(b.id, value, 4, false)
+    return b
+}
+
+pub fn add_u64(b: Bytes, value: int): Bytes {
+    add_raw(b.id, value, 8, false)
+    return b
+}
+
+// The same, little endian: the order of files made on PCs and of some protocols (MySQL, MongoDB).
+pub fn add_u16_le(b: Bytes, value: int): Bytes {
+    add_raw(b.id, value, 2, true)
+    return b
+}
+
+pub fn add_u32_le(b: Bytes, value: int): Bytes {
+    add_raw(b.id, value, 4, true)
+    return b
+}
+
+pub fn add_u64_le(b: Bytes, value: int): Bytes {
+    add_raw(b.id, value, 8, true)
+    return b
+}
+
+// Adds the bytes of a text, without anything at the end.
+pub fn add_text(b: Bytes, text: str): Bytes {
+    add_text_raw(b.id, text)
+    return b
+}
+
+// Adds a text and a zero byte, the way C and many protocols end texts.
+pub fn add_cstring(b: Bytes, text: str): Bytes {
+    add_text_raw(b.id, text)
+    add_raw(b.id, 0, 1, false)
+    return b
+}
+
+// Adds all the bytes of other.
+pub fn add_bytes(b: Bytes, other: Bytes): Bytes {
+    add_bytes_raw(b.id, other.id, 0, -1)
+    return b
+}
+
+// The byte at a position (0 to 255).
+pub fn at(b: Bytes, position: int): int ! str {
+    return read(b, position, 1, false, false)
+}
+
+// Changes the byte at a position.
+pub fn set(b: Bytes, position: int, value: int): ! str {
+    set_raw(b.id, position, value)
+    if failed() {
+        return error(error_text())
+    }
+}
+
+// Numbers read at a position. u is without sign, i is with sign; _le is little endian.
+pub fn u16(b: Bytes, position: int): int ! str {
+    return read(b, position, 2, false, false)
+}
+
+pub fn u32(b: Bytes, position: int): int ! str {
+    return read(b, position, 4, false, false)
+}
+
+pub fn i16(b: Bytes, position: int): int ! str {
+    return read(b, position, 2, false, true)
+}
+
+pub fn i32(b: Bytes, position: int): int ! str {
+    return read(b, position, 4, false, true)
+}
+
+pub fn i64(b: Bytes, position: int): int ! str {
+    return read(b, position, 8, false, true)
+}
+
+pub fn u16_le(b: Bytes, position: int): int ! str {
+    return read(b, position, 2, true, false)
+}
+
+pub fn u32_le(b: Bytes, position: int): int ! str {
+    return read(b, position, 4, true, false)
+}
+
+pub fn i32_le(b: Bytes, position: int): int ! str {
+    return read(b, position, 4, true, true)
+}
+
+pub fn i64_le(b: Bytes, position: int): int ! str {
+    return read(b, position, 8, true, true)
+}
+
+fn read(b: Bytes, position: int, size: int, little: bool, sign: bool): int ! str {
+    let value = get_raw(b.id, position, size, little, sign)
+    if failed() {
+        return error(error_text())
+    }
+    return value
+}
+
+// count bytes from a position, as text. With -1, up to the end.
+pub fn text(b: Bytes, from: int = 0, count: int = -1): str ! str {
+    let out = text_raw(b.id, from, count)
+    if failed() {
+        return error(error_text())
+    }
+    return out
+}
+
+// A text that ends in a zero byte, starting at a position. Gives the text; it ends at
+// position + text.length + 1.
+pub fn cstring(b: Bytes, from: int): str ! str {
+    let end = find_raw(b.id, zero().id, from)
+    if end < 0 {
+        return error("there is no zero byte after position {from}")
+    }
+    return text(b, from, end - from)
+}
+
+fn zero(): Bytes {
+    let z = Bytes { id: new_raw(1) }
+    add_raw(z.id, 0, 1, false)
+    return z
+}
+
+// New bytes with a part of these. With -1, up to the end.
+pub fn slice(b: Bytes, from: int, count: int = -1): Bytes {
+    let out = Bytes { id: new_raw(16) }
+    add_bytes_raw(out.id, b.id, from, count)
+    return out
+}
+
+// New bytes with the same content.
+pub fn copy(b: Bytes): Bytes {
+    return slice(b, 0)
+}
+
+// Where other starts, looking from a position, or -1.
+pub fn find(b: Bytes, other: Bytes, from: int = 0): int {
+    return find_raw(b.id, other.id, from)
+}
+
+pub fn find_text(b: Bytes, text: str, from: int = 0): int {
+    return find_raw(b.id, from_text(text).id, from)
+}
+
+// Takes out the first count bytes, keeping the rest. For a buffer that keeps receiving.
+pub fn drop(b: Bytes, count: int): Bytes {
+    drop_raw(b.id, count)
+    return b
+}
+
+// Takes everything out.
+pub fn clear(b: Bytes): Bytes {
+    clear_raw(b.id)
+    return b
+}
+
+// Whether the content is the same.
+pub fn equal(b: Bytes, other: Bytes): bool {
+    return equal_raw(b.id, other.id)
+}
+
+// Byte by byte exclusive or (as long as the shorter one), for keys and checksums.
+pub fn xor(b: Bytes, other: Bytes): Bytes {
+    return Bytes { id: xor_raw(b.id, other.id) }
+}
+
+// As numbers from 0 to 255.
+pub fn list(b: Bytes): [int] {
+    var out: [int] = []
+    let n = length_raw(b.id)
+    for i in 0 to n - 1 {
+        out.add(get_raw(b.id, i, 1, false, false))
+    }
+    return out
+}
+
+// As hexadecimal: 0a ff 10 becomes "0aff10".
+pub fn hex(b: Bytes): str {
+    return hex_raw(b.id)
+}
+
+pub fn base64(b: Bytes): str {
+    return base64_raw(b.id)
+}

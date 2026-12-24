@@ -1,0 +1,5 @@
+import "modules/fachada.jabu"
+
+fn main() {
+    print(fachada.dobro(2))
+}

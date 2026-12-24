@@ -1,0 +1,6 @@
+import "modules/formas.jabu"
+
+fn main() {
+    print(formas.area(formas.Circulo { raio: 2 }))
+    print(formas.area(formas.Quadrado { lado: 3 }))
+}

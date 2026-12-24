@@ -130,7 +130,7 @@ See the list and how to publish yours at [jabulang/packages](https://github.com/
 | Memory | freed on its own by a garbage collector, like Go |
 | Text | `"Hi, {name}!"`, `.split()`, `.replace()`, `.slice()`, `.index_of()`, `.to_int()`, `.join()` and more |
 | Input and output | `print(x)` and `input("question")` |
-| Modules | `import math`, `import lib/math as m`, `import math: double`, and `pub fn` to export |
+| Modules | `import math`, `import lib/math as m`, `import math: double`, `pub fn` to export, and `pub import` for libs split in files |
 | Formatting | `jabu fmt`, and `jabu fmt --check` for CI |
 | Tests | `test "sum" { check_equal(sum(1, 2), 3) }` and `jabu test` |
 | Packages | `jabu install name`, `import name`, and a `jabu.json` with the dependencies |
@@ -138,6 +138,7 @@ See the list and how to publish yours at [jabulang/packages](https://github.com/
 | JSON | `import jabu/json`, `json.parse(text)?`, `json.encode(value)` |
 | Web | `import jabu/http`, a server with routes, and `http.fetch` to call APIs |
 | WebSocket | `import jabu/ws`, `ws.connect("wss://...")`, `ws.send`, `ws.receive` |
+| TCP and UDP | `import jabu/net`, `net.connect(host, port, tls: true)`, `net.listen`, `net.udp`, with `jabu/bytes` |
 | Time and environment | `jabu/time` (`now`, `sleep`, `format`) and `jabu/env` (`get`, `args`) |
 
 ## An API in Jabu

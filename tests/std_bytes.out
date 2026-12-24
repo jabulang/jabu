@@ -1,0 +1,14 @@
+01000004d26f69
+1234
+7
+513 4294967295 -1
+position 20 is past the end: there are 13
+4 PING
+user pires 7573657200706972657300
+these bytes have a zero byte, which a text can't hold: read them as numbers
+00ff10 AP8Q true
+NG
+0d0a
+200
+100000 159
+[97, 98]

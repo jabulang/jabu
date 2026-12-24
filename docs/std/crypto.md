@@ -108,3 +108,29 @@ fn main() {
 ```
 
 O `ed25519_verify` dá `true` ou `false`, e só dá erro se a chave pública não tiver 64 dígitos hex. Se a assinatura não bater, responda com 401.
+
+## Sobre bytes: SCRAM, JWT e protocolos
+
+As funções acima recebem e devolvem texto, e o hash sai em hex. Protocolos de login (o SCRAM do PostgreSQL e do MongoDB) e assinaturas precisam do resultado em bytes de verdade, que podem ter o byte zero. Pra eles tem as versões com [bytes](bytes.md):
+
+```jabu
+import jabu/bytes
+import jabu/crypto
+
+fn main() {
+    let chave = crypto.pbkdf2_sha256(bytes.from_text("senha"), bytes.from_text("sal"), 4096) catch bytes.new()
+    print(chave.hex())
+    let assinatura = crypto.hmac_sha256_bytes(chave, bytes.from_text("mensagem"))
+    print(assinatura.base64())
+    print(crypto.random_bytes(16).hex())
+}
+```
+
+| Função | O que dá |
+|---|---|
+| `crypto.sha256_bytes(b)`, `sha1_bytes`, `md5_bytes` | o hash em bytes |
+| `crypto.hmac_sha256_bytes(chave, b)`, `hmac_sha1_bytes` | o HMAC em bytes |
+| `crypto.pbkdf2_sha256(senha, sal, iterações, tamanho)` | uma chave a partir de uma senha, lenta de propósito |
+| `crypto.random_bytes(n)` | n bytes aleatórios e seguros |
+
+O PBKDF2 é lento de propósito: quanto mais iterações, mais difícil quebrar uma senha roubada. Pra guardar senha de usuário, use pelo menos 100 mil iterações e um sal aleatório por usuário.

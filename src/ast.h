@@ -133,6 +133,7 @@ typedef struct {
     int pick_count;
     int is_selective;
     int is_folder;   /* import "./eventos/": every .jabu file of the folder */
+    int is_pub;      /* pub import "./client.jabu": its pub names are also names of this file's module */
 } Import;
 
 typedef struct {

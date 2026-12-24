@@ -1,0 +1,253 @@
+// jabu/net: TCP and UDP, for talking to databases, game servers, mail servers and any protocol.
+// What goes and comes is jabu/bytes.
+//
+//   import jabu/bytes
+//   import jabu/net
+//
+//   fn main() {
+//       let redis = net.connect("localhost", 6379) catch e {
+//           print(e)
+//           return
+//       }
+//       redis.write_text("PING\r\n") catch e { print(e) }
+//       print(redis.read_line() catch "?")     // +PONG
+//       redis.close()
+//   }
+
+import jabu/bytes
+
+extern fn connect_raw(host: str, port: int, timeout: int, tls: bool, verify: bool): int
+extern fn start_tls_raw(id: int, host: str, verify: bool)
+extern fn is_tls_raw(id: int): bool
+extern fn write_raw(id: int, data: int)
+extern fn read_raw(id: int, data: int, max: int, timeout: int): int
+extern fn listen_raw(host: str, port: int, udp: bool): int
+extern fn accept_raw(id: int, timeout: int): int
+extern fn peer_raw(id: int): str
+extern fn send_to_raw(id: int, host: str, port: int, data: int)
+extern fn receive_from_raw(id: int, data: int, timeout: int): int
+extern fn from_host_raw(): str
+extern fn from_port_raw(): int
+extern fn wait_raw(block: int, count: int, timeout: int): int
+extern fn ids_raw(count: int): int
+extern fn id_set_raw(block: int, at: int, value: int)
+extern fn close_raw(id: int)
+extern fn failed(): bool
+extern fn error_text(): str
+
+// A TCP connection. What arrived and was not read yet waits in pending.
+pub struct Conn {
+    id: int
+    pending: bytes.Bytes
+}
+
+// A server waiting for TCP connections.
+pub struct Server {
+    id: int
+    port: int
+}
+
+// A UDP socket: sends and receives packets, with no connection.
+pub struct Udp {
+    id: int
+    port: int
+}
+
+// A UDP packet that arrived, and who sent it.
+pub struct Packet {
+    data: bytes.Bytes
+    host: str
+    port: int
+}
+
+// Opens a TCP connection. timeout is in milliseconds. With tls: true the connection is
+// encrypted and the server's certificate is checked (Linux and macOS, with OpenSSL).
+// verify: false still encrypts, but accepts any certificate: only for a server of yours with
+// its own certificate (a database on your network), never for a site on the internet.
+pub fn connect(host: str, port: int, timeout: int = 10000, tls: bool = false, verify: bool = true): Conn ! str {
+    let id = connect_raw(host, port, timeout, tls, verify)
+    if failed() {
+        return error(error_text())
+    }
+    return Conn { id: id, pending: bytes.new() }
+}
+
+// Turns an open connection into TLS. Some protocols (PostgreSQL, MySQL, SMTP) start
+// in the clear and ask for it on the way.
+pub fn start_tls(c: Conn, host: str, verify: bool = true): ! str {
+    start_tls_raw(c.id, host, verify)
+    if failed() {
+        return error(error_text())
+    }
+}
+
+// Whether the connection is encrypted.
+pub fn is_tls(c: Conn): bool {
+    return is_tls_raw(c.id)
+}
+
+// Sends all the bytes.
+pub fn write(c: Conn, data: bytes.Bytes): ! str {
+    write_raw(c.id, data.id)
+    if failed() {
+        return error(error_text())
+    }
+}
+
+pub fn write_text(c: Conn, text: str): ! str {
+    write_raw(c.id, bytes.from_text(text).id)
+    if failed() {
+        return error(error_text())
+    }
+}
+
+// What arrives next, as soon as something arrives (at least 1 byte). Waits up to timeout ms.
+pub fn read(c: Conn, timeout: int = 30000): bytes.Bytes ! str {
+    if c.pending.length() > 0 {
+        let out = c.pending.copy()
+        c.pending.clear()
+        return out
+    }
+    let out = bytes.new()
+    fill(c, out, timeout)?
+    return out
+}
+
+// Exactly count bytes, waiting for all of them. For protocols that say how long a message is.
+pub fn read_exact(c: Conn, count: int, timeout: int = 30000): bytes.Bytes ! str {
+    while c.pending.length() < count {
+        fill(c, c.pending, timeout)?
+    }
+    let out = c.pending.slice(0, count)
+    c.pending.drop(count)
+    return out
+}
+
+// Up to the next "\n", without the "\r\n". For text protocols (Redis, SMTP, IRC).
+pub fn read_line(c: Conn, timeout: int = 30000): str ! str {
+    var end = c.pending.find_text("\n")
+    while end < 0 {
+        let before = c.pending.length()
+        fill(c, c.pending, timeout)?
+        end = c.pending.find_text("\n", before)
+    }
+    var size = end
+    if size > 0 and (c.pending.at(size - 1) catch 0) == 13 {
+        size = size - 1
+    }
+    let line = c.pending.text(0, size)?
+    c.pending.drop(end + 1)
+    return line
+}
+
+fn fill(c: Conn, into: bytes.Bytes, timeout: int): ! str {
+    let got = read_raw(c.id, into.id, 65536, timeout)
+    if failed() {
+        return error(error_text())
+    }
+    if got == 0 {
+        return error("the connection was closed by the other side")
+    }
+}
+
+// Who is on the other side, like "192.168.0.10:51234".
+pub fn peer(c: Conn): str {
+    return peer_raw(c.id)
+}
+
+pub fn close(c: Conn) {
+    close_raw(c.id)
+}
+
+// Waits for TCP connections on a port. host "" takes every IPv4 address of the machine;
+// "127.0.0.1" only this machine (safer while testing); "::" IPv6.
+pub fn listen(port: int, host: str = ""): Server ! str {
+    let id = listen_raw(host, port, false)
+    if failed() {
+        return error(error_text())
+    }
+    return Server { id: id, port: port }
+}
+
+// The next client that connects, waiting up to timeout ms (-1: forever). none when nobody came.
+pub fn accept(s: Server, timeout: int = -1): Conn? {
+    let id = accept_raw(s.id, timeout)
+    if id == 0 {
+        return none
+    }
+    return Conn { id: id, pending: bytes.new() }
+}
+
+pub fn stop(s: Server) {
+    close_raw(s.id)
+}
+
+// A UDP socket on a port. With 0 the system picks a free one (good for a client).
+pub fn udp(port: int = 0, host: str = ""): Udp ! str {
+    let id = listen_raw(host, port, true)
+    if failed() {
+        return error(error_text())
+    }
+    return Udp { id: id, port: port }
+}
+
+// Sends one packet (up to about 64 KB; on the internet, keep it under 1200 bytes).
+pub fn send_to(u: Udp, host: str, port: int, data: bytes.Bytes): ! str {
+    send_to_raw(u.id, host, port, data.id)
+    if failed() {
+        return error(error_text())
+    }
+}
+
+// The next packet, waiting up to timeout ms.
+pub fn receive(u: Udp, timeout: int = 30000): Packet ! str {
+    let data = bytes.new()
+    receive_from_raw(u.id, data.id, timeout)
+    if failed() {
+        return error(error_text())
+    }
+    return Packet { data: data, host: from_host_raw(), port: from_port_raw() }
+}
+
+pub fn close_udp(u: Udp) {
+    close_raw(u.id)
+}
+
+// Waits until one of these connections has something to read, and gives its position in the
+// list, or none after timeout ms. With it one program serves many clients without threads.
+pub fn wait(conns: [Conn], timeout: int = -1): int? {
+    for i, c in conns {
+        if c.pending.length() > 0 {
+            return i
+        }
+    }
+    let block = ids_raw(conns.length)
+    for i, c in conns {
+        id_set_raw(block, i, c.id)
+    }
+    let at = wait_raw(block, conns.length, timeout)
+    if at < 0 {
+        return none
+    }
+    return at
+}
+
+// The same for a server and its clients: -1 means a new client is waiting (call accept),
+// a position means that client sent something. none after timeout ms.
+pub fn wait_any(s: Server, conns: [Conn], timeout: int = -1): int? {
+    for i, c in conns {
+        if c.pending.length() > 0 {
+            return i
+        }
+    }
+    let block = ids_raw(conns.length + 1)
+    id_set_raw(block, 0, s.id)
+    for i, c in conns {
+        id_set_raw(block, i + 1, c.id)
+    }
+    let at = wait_raw(block, conns.length + 1, timeout)
+    if at < 0 {
+        return none
+    }
+    return at - 1
+}
