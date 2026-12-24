@@ -1,0 +1,34 @@
+2 x 4 #0000ff
+#0000ff
+#0000ff
+4 x 4 97
+6 x 4 #ffffff #ff0000
+4
+#4d4d4d
+#00ffff
+#00ff00
+#7f0000
+#4d4d4d
+#ff0000
+#211306
+#ffffff
+#7f7f7f
+#323232
+#4e4e4e
+#dedede
+#939393
+#ffffff
+#ffffff
+#000000
+#000000
+#ffffff
+the kernel must have 9, 25, 49 or 81 numbers (a square with an odd side up to 9)
+20 #ffffff
+807871
+40 #ffffff
+255 216
+40 #ffffff #000000
+40 40 png false true 1 [] [] []
+tests/std_image_filters.jabu is not an image Jabu can read
+16x8 jpg 6 [2026:12:23 18:30:00] [Apple iPhone 15] [-23.550520, -46.633308]
+6 8x16 true true

@@ -1,0 +1,76 @@
+import jabu/fs
+import jabu/image
+
+fn main() {
+    let base = image.new(4, 2, image.rgb(255, 0, 0)) catch e {
+        print(e)
+        return
+    }
+    base.set(3, 0, image.rgb(0, 0, 255))
+    let r = base.rotate(90)
+    print("{r.width} x {r.height} {r.pixel(1, 3).hex()}")
+    print(base.copy().flop().pixel(0, 0).hex())
+    print(base.copy().flip().pixel(3, 1).hex())
+    let torto = base.rotate(45)
+    print("{torto.width} x {torto.height} {torto.pixel(0, 0).a}")
+    let moldura = base.extend(1, 1, 1, 1, image.rgb(255, 255, 255)) catch base
+    print("{moldura.width} x {moldura.height} {moldura.pixel(0, 0).hex()} {moldura.pixel(1, 1).hex()}")
+    print(moldura.trim().width)
+    print(base.copy().grayscale().pixel(0, 0).hex())
+    print(base.copy().negate().pixel(0, 0).hex())
+    print(base.copy().hue(120).pixel(0, 0).hex())
+    print(base.copy().brightness(50).pixel(0, 0).hex())
+    print(base.copy().saturation(0).pixel(0, 0).hex())
+    print(base.copy().gamma(220).pixel(0, 0).hex())
+    print(base.copy().tint(image.rgb(112, 66, 20)).pixel(0, 0).hex())
+    print(base.copy().channel("b").pixel(3, 0).hex())
+    let meio = image.new(2, 2, image.Color { r: 0, g: 0, b: 0, a: 128 }) catch base
+    print(meio.copy().flatten().pixel(0, 0).hex())
+    let fundo = image.new(2, 2, image.rgb(100, 100, 100)) catch base
+    print(fundo.copy().paste(meio, 0, 0).pixel(0, 0).hex())
+    print(fundo.copy().paste(image.new(1, 1, image.rgb(200, 200, 200)) catch base, 1, 1, "multiply").pixel(1, 1).hex())
+    print(fundo.copy().paste(image.new(1, 1, image.rgb(200, 200, 200)) catch base, 1, 1, "screen").pixel(1, 1).hex())
+    let grande = image.new(40, 40, image.rgb(0, 0, 0)) catch base
+    for y in 10 to 29 {
+        for x in 10 to 29 {
+            grande.set(x, y, image.rgb(255, 255, 255))
+        }
+    }
+    print((grande.copy().blur(6) catch grande).pixel(10, 20).hex())
+    print((grande.copy().sharpen() catch grande).pixel(10, 20).hex())
+    print((grande.copy().dilate(2) catch grande).pixel(8, 20).hex())
+    print((grande.copy().erode(2) catch grande).pixel(11, 20).hex())
+    print((grande.copy().median() catch grande).pixel(10, 10).hex())
+    print((grande.copy().convolve([0, -1, 0, -1, 5, -1, 0, -1, 0]) catch grande).pixel(10, 20).hex())
+    grande.copy().convolve([1, 2]) catch e { print(e) }
+    let lz = grande.resize(20, 20, "lanczos") catch grande
+    print("{lz.width} {lz.pixel(10, 10).hex()}")
+    let bytes = grande.to_bytes() catch []
+    print("{bytes[1]}{bytes[2]}{bytes[3]}")
+    let volta = image.from_bytes(bytes) catch base
+    print("{volta.width} {volta.pixel(15, 15).hex()}")
+    let jpg = grande.to_bytes("jpg", 80) catch []
+    print("{jpg[0]} {jpg[1]}")
+    grande.save_png("tests/imagem-paleta.png", 16) catch e { print(e) }
+    let pal = image.load("tests/imagem-paleta.png") catch base
+    print("{pal.width} {pal.pixel(15, 15).hex()} {pal.pixel(0, 0).hex()}")
+    let i = image.info("tests/imagem-paleta.png") catch e {
+        print(e)
+        return
+    }
+    print("{i.width} {i.height} {i.format} {i.alpha} {i.bytes > 0} {i.orientation} [{i.date}] [{i.camera}] [{i.gps}]")
+    image.info("tests/std_image_filters.jabu") catch e { print(e) }
+    fs.remove("tests/imagem-paleta.png") catch e { print(e) }
+
+    let foto = image.info("tests/foto-exif.jpg") catch e {
+        print(e)
+        return
+    }
+    print("{foto.width}x{foto.height} {foto.format} {foto.orientation} [{foto.date}] [{foto.camera}] [{foto.gps}]")
+    let deitada = image.load("tests/foto-exif.jpg") catch e {
+        print(e)
+        return
+    }
+    let certa = deitada.auto_orient()
+    print("{deitada.orientation} {certa.width}x{certa.height} {certa.pixel(4, 1).b > 200} {certa.pixel(4, 14).r > 200}")
+}

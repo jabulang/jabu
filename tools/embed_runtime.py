@@ -9,7 +9,7 @@ root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def without_comments(text):
     """C code without its comments, blank lines and indentation. Strings and chars stay as they are.
-    Used for the code in vendor/ (stb_image), whose long comments would only make the compiler bigger."""
+    Used for the C runtime, whose comments would only make the compiler bigger."""
     out = []
     i, n = 0, len(text)
     while i < n:
@@ -57,7 +57,11 @@ def c_lines(path, name, group=False):
     every pointer costs a relocation too. Only for C code, where nobody counts the lines."""
     lines = [f"static const char *{name}[] = {{"]
     size = 0
-    for line in source_lines(path):
+    code = list(source_lines(path))
+    if group:
+        # nobody reads the C inside a program, so its comments would only make the compiler bigger
+        code = without_comments("\n".join(code))
+    for line in code:
         escaped = line.replace("\\", "\\\\").replace('"', '\\"').replace("??", "?\\?")
         if group and size > 0 and size + len(escaped) < 2000:
             lines[-1] = lines[-1][:-1]   # no comma: this literal joins the one before

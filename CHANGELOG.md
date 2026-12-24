@@ -3,6 +3,22 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.14.0
+
+### Added
+
+- `jabu/image` turns and mirrors: `rotate(degrees)` (90, 180 and 270 exact, any other angle with a background), `flip()`, `flop()`, `auto_orient()` from the EXIF of a photo, and `trim()` to cut off a border of one color.
+- `jabu/image` mixes images: `paste(other, x, y)` with `"multiply"` and `"screen"`, `extend(top, right, bottom, left, color)` and `flatten(color)`.
+- `jabu/image` filters, all on the same pixels, without a second image: `grayscale`, `brightness`, `saturation`, `gamma`, `hue`, `negate`, `normalize`, `tint`, `channel`, `blur` (the same speed for any radius), `sharpen`, `median`, `dilate`, `erode` and `convolve(kernel)`.
+- `image.info(path)` reads the size, format, transparency, file size and EXIF (date, camera, orientation, GPS) without decoding the pixels. `image.load` keeps the orientation in `img.orientation`.
+- `img.save_png(path, colors)` saves a PNG with a palette of up to 256 colors, one byte per pixel instead of four: icons, emojis and screenshots get much smaller with the same look.
+- `img.to_bytes("png" | "jpg" | "bmp")` and `image.from_bytes(bytes)`, to work with images in memory.
+- `resize(width, height, "lanczos")`, sharper than the default box filter and good for making images bigger.
+
+### Changed
+
+- The compiler carries the C runtime without its comments, so it stays almost the same size with all of the above.
+
 ## 1.13.0
 
 ### Added
