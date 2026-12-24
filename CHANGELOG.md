@@ -3,6 +3,12 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.16.1
+
+### Fixed
+
+- A folder import (`import "./commands/"`, `import "@/commands/"`) took only the files right inside the folder: `commands/moderacao/ban.jabu` was left out without a word. Now it takes the subfolders too, in the alphabetical order of the path, skipping hidden folders, `jabu_modules` and `build`.
+
 ## 1.16.0
 
 ### Added

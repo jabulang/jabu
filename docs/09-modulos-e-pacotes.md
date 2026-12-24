@@ -114,7 +114,9 @@ Num bot com muitos eventos ou comandos, dá pra deixar um arquivo pra cada um nu
 import "./eventos/"
 ```
 
-Assim a Jabu pega todos os `.jabu` da pasta, em ordem alfabética. Pra adicionar um evento, é só criar um arquivo novo nela: o `main` não muda.
+Assim a Jabu pega todos os `.jabu` da pasta e das subpastas, em ordem alfabética do caminho. Pra adicionar um evento, é só criar um arquivo novo nela: o `main` não muda.
+
+As subpastas servem pra organizar. Com `commands/moderacao/ban.jabu`, `commands/diversao/dado.jabu` e `commands/ping.jabu`, o `import "@/commands/"` pega os três. Pastas que começam com `.`, a `jabu_modules` e a `build` ficam de fora, e a Jabu desce até 8 níveis.
 
 Cada arquivo tem uma função `pub` com o mesmo nome. `eventos/ready.jabu`:
 

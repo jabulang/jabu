@@ -1,0 +1,5 @@
+import "./pasta_funda/"
+
+fn main() {
+    print(pasta_funda.nome())
+}

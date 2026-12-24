@@ -279,6 +279,50 @@ static void collect_jabu(const char *name, void *data) {
     list->names[list->count++] = copy_text(name, strlen(name));
 }
 
+/* Every .jabu inside a folder and its subfolders, as paths from the folder ("mod/ban.jabu").
+   Hidden folders, jabu_modules and build are skipped. */
+typedef struct {
+    FileList *list;
+    const char *base;
+    const char *relative;
+    int depth;
+} Tree;
+
+static void collect_tree(const char *name, void *data);
+
+static void walk_tree(FileList *list, const char *base, const char *relative, int depth) {
+    size_t size = strlen(base) + strlen(relative) + 2;
+    char *folder = malloc(size);
+    if (folder == NULL) return;
+    snprintf(folder, size, relative[0] ? "%s/%s" : "%s%s", base, relative);
+    Tree tree = { list, base, relative, depth };
+    list_folder(folder, collect_tree, &tree);
+    free(folder);
+}
+
+static void collect_tree(const char *name, void *data) {
+    Tree *tree = data;
+    if (name[0] == '.') return;
+    size_t size = strlen(tree->relative) + strlen(name) + 2;
+    char *inside = malloc(size);
+    if (inside == NULL) return;
+    snprintf(inside, size, tree->relative[0] ? "%s/%s" : "%s%s", tree->relative, name);
+    size_t full_size = strlen(tree->base) + size + 1;
+    char *full = malloc(full_size);
+    if (full != NULL) {
+        snprintf(full, full_size, "%s/%s", tree->base, inside);
+        if (folder_exists(full)) {
+            if (tree->depth < 8 && strcmp(name, "jabu_modules") != 0 && strcmp(name, "build") != 0) {
+                walk_tree(tree->list, tree->base, inside, tree->depth + 1);
+            }
+        } else {
+            collect_jabu(inside, tree->list);
+        }
+        free(full);
+    }
+    free(inside);
+}
+
 static int by_name(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
@@ -299,7 +343,7 @@ static void load_folder(int index, int i) {
         return;
     }
     FileList files = { NULL, 0, 0 };
-    list_folder(path, collect_jabu, &files);
+    walk_tree(&files, path, "", 0);
     if (files.count == 0) {
         error(module, import->path.line, "the folder '%s' has no .jabu files%s", written, "");
     }
