@@ -1,0 +1,1 @@
+tests/top_level_let.jabu:1: error: 'let' only exists inside a function. For a value of the whole file, use 'const': const nome = "jabu" near 'let'

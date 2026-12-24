@@ -3,6 +3,16 @@
 All notable changes to Jabu are listed here.
 Jabu follows [Semantic Versioning](https://semver.org): 1.x versions only add things, and code that works keeps working.
 
+## 1.17.0
+
+### Added
+
+- TLS on Windows, with Schannel, which comes with the system: `net.connect(..., tls: true)`, `start_tls` and `verify: false` now work there too, so the PostgreSQL and Redis packages connect to databases on the internet from Windows.
+
+### Changed
+
+- `let` and `var` outside a function now say to use `const` for a value of the whole file, instead of only "put it inside main".
+
 ## 1.16.1
 
 ### Fixed

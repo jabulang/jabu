@@ -1142,8 +1142,13 @@ int parse_program(const char *source, const char *path, Arena *arena, Program *p
             program->structs[program->struct_count].is_pub = is_pub;
             parse_struct(&parser, &program->structs[program->struct_count++]);
         } else {
-            if (check(&parser, TOKEN_IDENT) || check(&parser, TOKEN_LET) || check(&parser, TOKEN_VAR) ||
-                check(&parser, TOKEN_IF) || check(&parser, TOKEN_FOR) || check(&parser, TOKEN_WHILE)) {
+            if (check(&parser, TOKEN_LET) || check(&parser, TOKEN_VAR)) {
+                /* a value for the whole file is a const; a variable that changes lives in a function */
+                error_at(&parser, parser.current, check(&parser, TOKEN_LET)
+                    ? "'let' only exists inside a function. For a value of the whole file, use 'const': const nome = \"jabu\""
+                    : "'var' only exists inside a function: create it in main and pass it to who needs it. For a value that never changes, use 'const'");
+            } else if (check(&parser, TOKEN_IDENT) || check(&parser, TOKEN_IF) || check(&parser, TOKEN_FOR) ||
+                       check(&parser, TOKEN_WHILE)) {
                 /* Code outside a function: the most common first mistake. */
                 error_at(&parser, parser.current, "this code is outside a function. Put it inside 'fn main() { ... }'");
             } else {

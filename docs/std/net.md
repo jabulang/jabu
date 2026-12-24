@@ -62,7 +62,7 @@ let db = net.connect("meu-banco.exemplo.com", 5432, tls: true) catch e {
 
 O certificado do servidor é conferido: se não for válido pra aquele nome, a conexão nem abre. Um servidor seu com certificado próprio (um banco na sua rede, por exemplo) não passa nessa conferência; pra ele existe `verify: false`, que continua criptografando mas aceita qualquer certificado. Nunca use isso pra um site na internet. Alguns protocolos começam sem TLS e pedem pra trocar no meio (PostgreSQL, MySQL, SMTP). Pra esses, conecte normal e chame `c.start_tls("meu-banco.exemplo.com")` quando o protocolo mandar.
 
-O TLS usa o OpenSSL que vem no Linux e no macOS (no macOS, `brew install openssl@3`). No Windows ainda não tem: lá conecte sem TLS, numa rede local ou privada.
+O TLS usa o OpenSSL que vem no Linux e no macOS (no macOS, `brew install openssl@3`) e o Schannel, que já vem no Windows. A Jabu só procura o TLS quando uma conexão pede, então um programa que não usa TLS não precisa de nada disso.
 
 ## Servidor
 

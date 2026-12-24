@@ -115,9 +115,276 @@ static int jabu_net_ready(JabuNetSocket s, bool write, int64_t timeout) {
     return n > 0 ? 1 : 0;
 }
 
-static bool jabu_net_tls_load(void) { return false; }
-static const char *jabu_net_no_tls(void) {
-    return "TLS on Windows is not in Jabu yet: connect without tls, or use a local or private network";
+/* ---- TLS with Schannel, the one that comes with Windows: no OpenSSL to install ---- */
+typedef struct { uintptr_t lower, upper; } JabuSecHandle;
+typedef struct { unsigned long size, type; void *data; } JabuSecBuffer;
+typedef struct { unsigned long version, count; JabuSecBuffer *buffers; } JabuSecBufferDesc;
+typedef struct { unsigned long header, trailer, maximum, buffers, block; } JabuSecSizes;
+typedef struct {
+    unsigned long version, creds;
+    void *cred_list, *root_store;
+    unsigned long mappers;
+    void *mapper_list;
+    unsigned long algs;
+    void *alg_list;
+    unsigned long protocols, minimum, maximum, lifespan, flags, format;
+} JabuSchannelCred;
+typedef void *JabuSecProc;
+typedef struct {
+    unsigned long version;
+    JabuSecProc enumerate, query_credentials;
+    long (*acquire)(char *, char *, unsigned long, void *, void *, void *, void *, JabuSecHandle *, long long *);
+    long (*free_credentials)(JabuSecHandle *);
+    void *reserved2;
+    long (*initialize)(JabuSecHandle *, JabuSecHandle *, char *, unsigned long, unsigned long, unsigned long,
+                       JabuSecBufferDesc *, unsigned long, JabuSecHandle *, JabuSecBufferDesc *, unsigned long *, long long *);
+    JabuSecProc accept, complete;
+    long (*delete_context)(JabuSecHandle *);
+    JabuSecProc apply_control;
+    long (*query_attributes)(JabuSecHandle *, unsigned long, void *);
+    JabuSecProc impersonate, revert, make_signature, verify_signature;
+    long (*free_buffer)(void *);
+    JabuSecProc query_package;
+    void *reserved3, *reserved4;
+    JabuSecProc export_context, import_context, add_credentials;
+    void *reserved8;
+    JabuSecProc query_token;
+    long (*encrypt)(JabuSecHandle *, unsigned long, JabuSecBufferDesc *, unsigned long);
+    long (*decrypt)(JabuSecHandle *, JabuSecBufferDesc *, unsigned long, unsigned long *);
+} JabuSecTable;
+
+#define JABU_SEC_OK 0
+#define JABU_SEC_CONTINUE 0x00090312L
+#define JABU_SEC_INCOMPLETE_CREDENTIALS 0x00090320L
+#define JABU_SEC_CLOSED 0x00090317L
+#define JABU_SEC_INCOMPLETE ((long)0x80090318L)
+#define JABU_BUFFER_EMPTY 0
+#define JABU_BUFFER_DATA 1
+#define JABU_BUFFER_TOKEN 2
+#define JABU_BUFFER_EXTRA 5
+#define JABU_BUFFER_TRAILER 6
+#define JABU_BUFFER_HEADER 7
+
+static JabuSecTable *jabu_net_sspi;
+
+static bool jabu_net_tls_load(void) {
+    static bool tried = false;
+    if (tried) return jabu_net_sspi != NULL;
+    tried = true;
+    void *library = LoadLibraryA("secur32.dll");
+    if (library == NULL) return false;
+    JabuSecTable *(*table)(void) = (JabuSecTable *(*)(void))GetProcAddress(library, "InitSecurityInterfaceA");
+    if (table == NULL) return false;
+    jabu_net_sspi = table();
+    return jabu_net_sspi != NULL;
+}
+static const char *jabu_net_no_tls(void) { return "could not load Schannel (secur32.dll) for TLS"; }
+
+/* What one encrypted connection keeps: the handles, the bytes received and not yet decrypted,
+ * and the decrypted bytes not yet read. */
+typedef struct {
+    JabuSecHandle credentials, context;
+    JabuSecSizes sizes;
+    unsigned char *in;
+    size_t in_length, in_capacity;
+    unsigned char *plain;
+    size_t plain_length, plain_at;
+    bool closed;
+} JabuWinTls;
+
+static bool jabu_win_room(JabuWinTls *t, size_t more) {
+    if (t->in_length + more <= t->in_capacity) return true;
+    size_t capacity = t->in_capacity ? t->in_capacity * 2 : 32768;
+    while (capacity < t->in_length + more) capacity *= 2;
+    unsigned char *bigger = realloc(t->in, capacity);
+    if (bigger == NULL) return false;
+    t->in = bigger;
+    t->in_capacity = capacity;
+    return true;
+}
+
+/* Receives more encrypted bytes, waiting up to timeout ms. 1 got some, 0 closed, -1 timeout or error. */
+static int jabu_win_receive(JabuNetSocket s, JabuWinTls *t, int64_t timeout) {
+    if (!jabu_win_room(t, 16384)) return -1;
+    int ready = jabu_net_ready(s, false, timeout);
+    if (ready <= 0) return -1;
+    int got = jabu_net_recv(s, t->in + t->in_length, 16384);
+    if (got <= 0) return 0;
+    t->in_length += (size_t)got;
+    return 1;
+}
+
+static bool jabu_win_send_all(JabuNetSocket s, const unsigned char *data, size_t size) {
+    while (size > 0) {
+        int sent = jabu_net_send(s, data, size > 0x40000000 ? 0x40000000 : size);
+        if (sent <= 0) return false;
+        data += sent;
+        size -= (size_t)sent;
+    }
+    return true;
+}
+
+static void jabu_win_tls_free(JabuWinTls *t) {
+    if (t == NULL) return;
+    jabu_net_sspi->delete_context(&t->context);
+    jabu_net_sspi->free_credentials(&t->credentials);
+    free(t->in);
+    free(t->plain);
+    free(t);
+}
+
+static JabuWinTls *jabu_win_handshake(JabuNetSocket s, const char *host, bool verify, const char **problem) {
+    JabuWinTls *t = calloc(1, sizeof(JabuWinTls));
+    if (t == NULL) return NULL;
+    JabuSchannelCred cred;
+    memset(&cred, 0, sizeof(cred));
+    cred.version = 4;
+    /* verify: Windows checks the chain and the name; otherwise only encrypts */
+    cred.flags = 0x10 | (verify ? 0x20 : (0x8 | 0x4));
+    long long expiry;
+    char package[] = "Microsoft Unified Security Protocol Provider";
+    if (jabu_net_sspi->acquire(NULL, package, 2, NULL, &cred, NULL, NULL, &t->credentials, &expiry) != JABU_SEC_OK) {
+        free(t);
+        *problem = "Windows refused to start TLS";
+        return NULL;
+    }
+    unsigned long wanted = 0x4 | 0x8 | 0x10 | 0x100 | 0x8000 | 0x4000;
+    unsigned long got;
+    char *name = (char *)host;
+    bool first = true;
+    for (;;) {
+        JabuSecBuffer in_buffers[2] = { { (unsigned long)t->in_length, JABU_BUFFER_TOKEN, t->in }, { 0, JABU_BUFFER_EMPTY, NULL } };
+        JabuSecBufferDesc in_desc = { 0, 2, in_buffers };
+        JabuSecBuffer out_buffers[1] = { { 0, JABU_BUFFER_TOKEN, NULL } };
+        JabuSecBufferDesc out_desc = { 0, 1, out_buffers };
+        long status = jabu_net_sspi->initialize(&t->credentials, first ? NULL : &t->context, name, wanted, 0, 0,
+                                                first ? NULL : &in_desc, 0, &t->context, &out_desc, &got, &expiry);
+        first = false;
+        if (out_buffers[0].data != NULL && out_buffers[0].size > 0) {
+            bool sent = jabu_win_send_all(s, out_buffers[0].data, out_buffers[0].size);
+            jabu_net_sspi->free_buffer(out_buffers[0].data);
+            if (!sent) {
+                *problem = "the connection broke during the TLS handshake";
+                break;
+            }
+        }
+        if (status == JABU_SEC_INCOMPLETE) {
+            if (jabu_win_receive(s, t, 15000) <= 0) {
+                *problem = "the server stopped answering during the TLS handshake";
+                break;
+            }
+            continue;
+        }
+        if (status == JABU_SEC_OK || status == JABU_SEC_CONTINUE || status == JABU_SEC_INCOMPLETE_CREDENTIALS) {
+            /* what came after the handshake message stays for the next step (or for the data) */
+            if (in_buffers[1].type == JABU_BUFFER_EXTRA && in_buffers[1].size > 0 && t->in_length > 0) {
+                memmove(t->in, t->in + t->in_length - in_buffers[1].size, in_buffers[1].size);
+                t->in_length = in_buffers[1].size;
+            } else if (status != JABU_SEC_INCOMPLETE_CREDENTIALS) {
+                t->in_length = 0;
+            }
+            if (status == JABU_SEC_OK) {
+                jabu_net_sspi->query_attributes(&t->context, 4, &t->sizes);
+                return t;
+            }
+            if (status == JABU_SEC_CONTINUE && t->in_length == 0 && jabu_win_receive(s, t, 15000) <= 0) {
+                *problem = "the server stopped answering during the TLS handshake";
+                break;
+            }
+            continue;
+        }
+        unsigned long code = (unsigned long)status;
+        *problem = code == 0x80090325UL || code == 0x80090322UL || code == 0x80090328UL || code == 0x800B0109UL ||
+                           code == 0x80090327UL || code == 0x800B010FUL
+                       ? "certificate"
+                       : "could not open a secure connection";
+        break;
+    }
+    jabu_win_tls_free(t);
+    return NULL;
+}
+
+/* Decrypts what arrived until there are plain bytes, waiting up to timeout ms. */
+static int jabu_win_fill(JabuNetSocket s, JabuWinTls *t, int64_t timeout) {
+    while (t->plain_at >= t->plain_length) {
+        if (t->closed) return 0;
+        if (t->in_length == 0) {
+            int got = jabu_win_receive(s, t, timeout);
+            if (got <= 0) return got;
+        }
+        JabuSecBuffer buffers[4] = { { (unsigned long)t->in_length, JABU_BUFFER_DATA, t->in }, { 0, 0, NULL }, { 0, 0, NULL }, { 0, 0, NULL } };
+        JabuSecBufferDesc desc = { 0, 4, buffers };
+        long status = jabu_net_sspi->decrypt(&t->context, &desc, 0, NULL);
+        if (status == JABU_SEC_INCOMPLETE) {
+            int got = jabu_win_receive(s, t, timeout);
+            if (got <= 0) return got;
+            continue;
+        }
+        if (status == JABU_SEC_CLOSED) {
+            t->closed = true;
+            return 0;
+        }
+        if (status != JABU_SEC_OK) return 0;
+        JabuSecBuffer *data = NULL, *extra = NULL;
+        for (int i = 1; i < 4; i++) {
+            if (buffers[i].type == JABU_BUFFER_DATA) data = &buffers[i];
+            if (buffers[i].type == JABU_BUFFER_EXTRA) extra = &buffers[i];
+        }
+        if (data != NULL && data->size > 0) {
+            free(t->plain);
+            t->plain = malloc(data->size);
+            if (t->plain == NULL) return 0;
+            memcpy(t->plain, data->data, data->size);
+            t->plain_length = data->size;
+            t->plain_at = 0;
+        }
+        if (extra != NULL && extra->size > 0) {
+            memmove(t->in, t->in + t->in_length - extra->size, extra->size);
+            t->in_length = extra->size;
+        } else {
+            t->in_length = 0;
+        }
+    }
+    return 1;
+}
+
+static int jabu_win_tls_read(JabuNetSocket s, JabuWinTls *t, unsigned char *out, int64_t max, int64_t timeout) {
+    int filled = jabu_win_fill(s, t, timeout);
+    if (filled < 0) return -2;
+    if (filled == 0) return 0;
+    size_t take = t->plain_length - t->plain_at;
+    if ((int64_t)take > max) take = (size_t)max;
+    memcpy(out, t->plain + t->plain_at, take);
+    t->plain_at += take;
+    return (int)take;
+}
+
+static int jabu_win_tls_write(JabuNetSocket s, JabuWinTls *t, const unsigned char *data, int size) {
+    int done = 0;
+    unsigned char *packet = malloc(t->sizes.header + t->sizes.maximum + t->sizes.trailer);
+    if (packet == NULL) return -1;
+    while (done < size) {
+        unsigned long chunk = (unsigned long)(size - done);
+        if (chunk > t->sizes.maximum) chunk = t->sizes.maximum;
+        memcpy(packet + t->sizes.header, data + done, chunk);
+        JabuSecBuffer buffers[4] = { { t->sizes.header, JABU_BUFFER_HEADER, packet },
+                                     { chunk, JABU_BUFFER_DATA, packet + t->sizes.header },
+                                     { t->sizes.trailer, JABU_BUFFER_TRAILER, packet + t->sizes.header + chunk },
+                                     { 0, JABU_BUFFER_EMPTY, NULL } };
+        JabuSecBufferDesc desc = { 0, 4, buffers };
+        if (jabu_net_sspi->encrypt(&t->context, 0, &desc, 0) != JABU_SEC_OK ||
+            !jabu_win_send_all(s, packet, buffers[0].size + buffers[1].size + buffers[2].size)) {
+            free(packet);
+            return -1;
+        }
+        done += (int)chunk;
+    }
+    free(packet);
+    return done;
+}
+
+static bool jabu_win_tls_pending(JabuWinTls *t) {
+    return t->plain_at < t->plain_length || t->in_length > 0;
 }
 #else
 /* ---- Linux, macOS and Termux ---- */
@@ -350,10 +617,14 @@ static bool jabu_net_secure(JabuNetConn *c, const char *host, bool verify) {
     }
     return true;
 #else
-    (void)c;
-    (void)host;
-    (void)verify;
-    return false;
+    const char *problem = "could not open a secure connection";
+    c->ssl = jabu_win_handshake(c->socket, host, verify, &problem);
+    if (c->ssl == NULL) {
+        jabu_std_fail(strcmp(problem, "certificate") == 0 ? jabu_concat_n(3, "the certificate of ", host, " is not valid")
+                                                          : jabu_concat_n(3, problem, " to ", host));
+        return false;
+    }
+    return true;
 #endif
 }
 
@@ -438,7 +709,7 @@ static void jabu_std__net__write_raw(int64_t id, int64_t data) {
 #ifndef _WIN32
         int sent = c->ssl != NULL ? jabu_net_tls.write(c->ssl, at, chunk) : jabu_net_send(c->socket, at, chunk);
 #else
-        int sent = jabu_net_send(c->socket, at, chunk);
+        int sent = c->ssl != NULL ? jabu_win_tls_write(c->socket, c->ssl, at, chunk) : jabu_net_send(c->socket, at, chunk);
 #endif
         if (sent <= 0) {
             jabu_std_fail("the connection was closed by the other side");
@@ -459,6 +730,9 @@ static int64_t jabu_std__net__read_raw(int64_t id, int64_t data, int64_t max, in
     bool waiting = true;
 #ifndef _WIN32
     if (c->ssl != NULL && jabu_net_tls.pending(c->ssl) > 0) waiting = false;
+#else
+    /* Schannel waits by itself, with the same timeout, while it decrypts */
+    if (c->ssl != NULL) waiting = false;
 #endif
     if (waiting) {
         int ready = jabu_net_ready(c->socket, false, timeout);
@@ -476,7 +750,12 @@ static int64_t jabu_std__net__read_raw(int64_t id, int64_t data, int64_t max, in
 #ifndef _WIN32
     int got = c->ssl != NULL ? jabu_net_tls.read(c->ssl, at, (int)max) : jabu_net_recv(c->socket, at, max);
 #else
-    int got = jabu_net_recv(c->socket, at, max);
+    int got = c->ssl != NULL ? jabu_win_tls_read(c->socket, c->ssl, at, max, timeout) : jabu_net_recv(c->socket, at, max);
+    if (got == -2) {
+        b->length -= max;
+        jabu_std_fail("timed out waiting for data");
+        return 0;
+    }
 #endif
     if (got < 0) got = 0;
     b->length -= max - got;
@@ -620,6 +899,8 @@ static int64_t jabu_std__net__wait_raw(int64_t block, int64_t count, int64_t tim
         if (c == NULL) return -1;
 #ifndef _WIN32
         if (c->ssl != NULL && jabu_net_tls.pending(c->ssl) > 0) return i;
+#else
+        if (c->ssl != NULL && jabu_win_tls_pending(c->ssl)) return i;
 #endif
     }
 #ifdef _WIN32
@@ -666,6 +947,8 @@ static void jabu_std__net__close_raw(int64_t id) {
         jabu_net_tls.shutdown(c->ssl);
         jabu_net_tls.free(c->ssl);
     }
+#else
+    if (c->ssl != NULL) jabu_win_tls_free(c->ssl);
 #endif
     jabu_net_close(c->socket);
     c->kind = 0;
